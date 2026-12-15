@@ -36,7 +36,7 @@ jobs:
         id: maven
         run: |
           # Probe the dependency that rate-limited the release runner. Curl honors Retry-After.
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/maven-probe.pom" --write-out '%{http_code}' \
             --retry 3 --retry-delay 45 --retry-max-time 360 --connect-timeout 10 --max-time 20 \
             'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom')"
           if [[ "$status" == 429 ]]; then
