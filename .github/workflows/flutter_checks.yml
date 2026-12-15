@@ -48,7 +48,8 @@ jobs:
           flutter-version: '3.41.9'
           cache: true
       - name: Install Android SDK components for Flutter 3.41.9 and AGP 8.11
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - run: flutter pub get --enforce-lockfile
       # The wrapper and local.properties are gitignored. Configure without packaging an APK.
       - name: Generate Gradle wrapper and Android project settings
