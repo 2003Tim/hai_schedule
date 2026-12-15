@@ -39,7 +39,7 @@ flutter test
 
 Android 发布前还需运行 Kotlin 单元测试。新克隆中 Gradle 启动脚本和
 `local.properties` 未纳入版本控制；先用配置好的 Android SDK 执行
-`flutter build apk --debug`，让 Flutter 生成构建所需文件，再运行：
+`flutter build apk --debug --config-only --no-pub`，只生成构建所需文件而不打包，再运行：
 
 ```bash
 (cd android && ./gradlew :app:testDebugUnitTest)
