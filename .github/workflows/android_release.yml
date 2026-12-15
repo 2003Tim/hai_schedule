@@ -41,6 +41,17 @@ jobs:
             'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' \
             'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
       - run: flutter pub get --enforce-lockfile
+      # A standalone pub get registers dev plugins. Regenerate for release before --no-pub.
+      - name: Prepare release-only plugin registration before signing
+        run: |
+          flutter build apk --release --config-only
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+          registrant=android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+          test -s "$registrant"
+          if grep -Fq 'net.jonhanson.flutter_native_splash.' "$registrant"; then
+            echo 'Release registrant still includes the dev-only splash generator.'
+            exit 1
+          fi
       - name: Build release APKs using the protected signing secret
         env:
           SIGNING_ENVELOPE: ${{ secrets.HAISCHEDULE_ANDROID_SIGNING }}
@@ -72,11 +83,13 @@ jobs:
             -o "$RUNNER_TEMP/previous.apk" \
             'https://github.com/2003Tim/hai_schedule/releases/download/v1.1.0/HaiSchedule-v1.1.0-android-x86_64.apk'
           echo "caa86b2d7ab1aa21c992c1866d4a4ab6e24844d80a7944ec1aa89c4591e3b544  $RUNNER_TEMP/previous.apk" | sha256sum -c
+          # Flutter 3.41.9: ABI index * 1000 + build number; 3 is reserved for 32-bit x86.
+          declare -A version_codes=([armeabi-v7a]=1012 [arm64-v8a]=2012 [x86_64]=4012)
           for abi in armeabi-v7a arm64-v8a x86_64; do
             apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
             "$tools/apksigner" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $signer"
             "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging-$abi.txt"
-            grep -E "^package: name='com\\.hainanu\\.hai_schedule' versionCode='(12|[1-3]012)' versionName='1\\.1\\.1'" "$RUNNER_TEMP/badging-$abi.txt"
+            grep -E "^package: name='com\\.hainanu\\.hai_schedule' versionCode='${version_codes[$abi]}' versionName='1\\.1\\.1'" "$RUNNER_TEMP/badging-$abi.txt"
             grep -Fx "native-code: '$abi'" "$RUNNER_TEMP/badging-$abi.txt"
             cp "$apk" "release-assets/HaiSchedule-v1.1.1-android-$abi.apk"
           done
