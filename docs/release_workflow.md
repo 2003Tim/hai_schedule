@@ -30,9 +30,24 @@ version: 1.0.7+7
 建议至少执行：
 
 ```bash
-flutter pub get
+flutter pub get --enforce-lockfile
 flutter analyze
 flutter test
+```
+
+Android 发布前还需运行 Kotlin 单元测试。新克隆中 Gradle 启动脚本和
+`local.properties` 未纳入版本控制；先用配置好的 Android SDK 执行
+`flutter build apk --debug`，让 Flutter 生成构建所需文件，再运行：
+
+```bash
+(cd android && ./gradlew :app:testDebugUnitTest)
+```
+
+在 Windows PowerShell 中，从项目根目录执行：
+
+```powershell
+Push-Location android
+try { .\gradlew.bat :app:testDebugUnitTest } finally { Pop-Location }
 ```
 
 如果发布说明中写了“构建校验通过”，必须以这次发布前的实际命令结果为准。
