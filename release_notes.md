@@ -1,26 +1,14 @@
-v1.0.10 正式发布，对应标签 `v1.0.10`。
+# v1.1.1
 
-更新内容：
-- 修复：已同步课表后，新建学期时仍提示"请先同步课表以更新学期列表"的问题
-  - syncCourse 改为每次同步都主动拉取最新学期目录，不再依赖"catalog 为空"才触发的条件判断
-  - _setCoursesNow 只在磁盘 catalog 有效时才覆盖内存值，防止竞态导致有效数据被空值覆盖
-  - processScheduleJson 中 semesterOptions 为空时补充调用 refreshKnownSemesterCatalog，保持内存与磁盘一致
+保留 v1.1.0 的本科及研究生教务课表功能。
 
-发布资产：
-- Windows x64 便携包（zip）
-- Android split-per-abi APK：`armeabi-v7a`、`arm64-v8a`、`x86_64`
-- 本次不附带 Android AAB，与 v1.0.9 的资产策略保持一致
+- 修复：不同学期之间的临时加课、停课和调课不再互相覆盖。
+- 修复：部分教务字段以数字返回时，不再静默丢弃有效课程。
+- 修复：保持课表日期和周次计算在时区偏移变化时的一致性。
+- 修复：桌面小组件正确显示手动添加的课程；冷启动及切换学期时定位到对应周次。
+- 修复：跨午夜的课前提醒和自动静音不再因短排程窗口漏掉。
+- 工程：加入 Flutter 与 Android Kotlin 自动检查，修复 Android 小组件依赖的编译兼容性。
 
-下载说明：
-- 大多数 Android 手机请选择 `arm64-v8a`
-- 较老的 32 位 Android 设备请选择 `armeabi-v7a`
-- `x86_64` 主要用于模拟器或少数特殊环境
-- Windows 用户解压 `windows-x64.zip` 后运行 `hai_schedule.exe`
-
-构建校验：
-- `flutter pub get` 通过
-- `flutter analyze` 通过
-- `flutter test` 155 项通过
-- `android/gradlew.bat :app:testDebugUnitTest` 通过
-- `flutter build apk --release --split-per-abi` 通过
-- `flutter build windows --release` 通过
+下载时，大多数 Android 手机请选择 `arm64-v8a`；较旧的 32 位设备请选择
+`armeabi-v7a`；`x86_64` 主要用于模拟器。Windows 用户解压
+`windows-x64.zip` 后运行 `hai_schedule.exe`。本次不附带 AAB。

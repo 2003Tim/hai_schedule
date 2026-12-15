@@ -1,0 +1,57 @@
+name: Windows release check
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'lib/**'
+      - 'windows/**'
+      - 'pubspec.*'
+      - '.github/workflows/windows_release_check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: '3.41.9'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release --no-pub
+      - name: Package, extract, and start the portable build
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version: ([0-9.]+)\+\d+$').Matches.Groups[1].Value
+          if (!$version) { throw 'Missing release version' }
+          $name = "HaiSchedule-v$version-windows-x64"
+          New-Item -ItemType Directory -Path "stage/$name" | Out-Null
+          Copy-Item 'build/windows/x64/runner/Release/*' "stage/$name" -Recurse
+          Compress-Archive -Path "stage/$name" -DestinationPath "$name.zip"
+          Expand-Archive "$name.zip" 'smoke'
+          $exe = Resolve-Path "smoke/$name/hai_schedule.exe"
+          $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+          try {
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              Start-Sleep -Seconds 1
+              $proc.Refresh()
+              if ($proc.HasExited) { throw "App exited with code $($proc.ExitCode)" }
+              if ($proc.MainWindowHandle -ne 0) { break }
+            }
+            if ($proc.MainWindowHandle -eq 0) { throw 'No app window appeared' }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64
+          path: HaiSchedule-v*-windows-x64.zip
+          if-no-files-found: error

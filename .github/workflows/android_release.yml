@@ -1,0 +1,175 @@
+name: Release v1.1.1
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/android_release.yml']
+
+concurrency:
+  group: v1.1.1-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apks:
+    if: github.ref == 'refs/heads/master'
+    environment: android-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check candidate and select JDK 17
+        run: |
+          grep -Fx 'version: 1.1.1+12' pubspec.yaml
+          echo "JAVA_HOME=${JAVA_HOME_17_X64:?}" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: '3.41.9'
+          cache: true
+      - name: Install Android build tools and emulator
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' \
+            'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+      - run: flutter pub get --enforce-lockfile
+      - name: Build release APKs using the protected signing secret
+        env:
+          SIGNING_ENVELOPE: ${{ secrets.HAISCHEDULE_ANDROID_SIGNING }}
+        run: |
+          umask 077
+          trap 'rm -f android/local/key.properties android/local/release.jks' EXIT
+          python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          secret = json.loads(base64.b64decode(os.environ["SIGNING_ENVELOPE"].strip(), validate=True))
+          local = Path("android/local")
+          local.mkdir(exist_ok=True)
+          target = (local / "release.jks").resolve()
+          target.write_bytes(base64.b64decode(secret["keystore"], validate=True))
+          def escaped(s):
+              units = str(s).encode("utf-16-be").hex()
+              return "".join(chr(92) + "u" + units[i:i+4] for i in range(0, len(units), 4))
+          props = {"storeFile": str(target), **{k: secret[k] for k in ("storePassword", "keyAlias", "keyPassword")}}
+          (local / "key.properties").write_text("".join(f"{k}={escaped(v)}\n" for k, v in props.items()), encoding="ascii")
+          PY
+          unset SIGNING_ENVELOPE
+          flutter build apk --release --split-per-abi --no-pub
+      - name: Verify the published app ID and signer on every APK
+        run: |
+          mkdir release-assets
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          signer='ed0a891687c5e8a408b23557356153db6828d115f0c95ed2d375fd5f2387b6f9'
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$RUNNER_TEMP/previous.apk" \
+            'https://github.com/2003Tim/hai_schedule/releases/download/v1.1.0/HaiSchedule-v1.1.0-android-x86_64.apk'
+          echo "caa86b2d7ab1aa21c992c1866d4a4ab6e24844d80a7944ec1aa89c4591e3b544  $RUNNER_TEMP/previous.apk" | sha256sum -c
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
+            "$tools/apksigner" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $signer"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging-$abi.txt"
+            grep -E "^package: name='com\\.hainanu\\.hai_schedule' versionCode='(12|[1-3]012)' versionName='1\\.1\\.1'" "$RUNNER_TEMP/badging-$abi.txt"
+            grep -Fx "native-code: '$abi'" "$RUNNER_TEMP/badging-$abi.txt"
+            cp "$apk" "release-assets/HaiSchedule-v1.1.1-android-$abi.apk"
+          done
+      - name: Upgrade the public v1.1.0 in an Android emulator
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$USER:rw" /dev/kvm
+          fi
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name hai_release --package 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd hai_release -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap '"$adb" emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 300 "$adb" wait-for-device
+          for attempt in $(seq 1 90); do
+            if [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          "$adb" install "$RUNNER_TEMP/previous.apk"
+          "$adb" install -r release-assets/HaiSchedule-v1.1.1-android-x86_64.apk
+          "$adb" shell am start -W -n com.hainanu.hai_schedule/.MainActivity
+          "$adb" shell dumpsys package com.hainanu.hai_schedule | grep -F 'versionName=1.1.1' > /dev/null
+          sleep 5
+          "$adb" shell pidof com.hainanu.hai_schedule
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-android-v1.1.1
+          path: release-assets/*.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/master'
+    needs: signed-apks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WINDOWS_RUN: '49446766346'
+      WINDOWS_HEAD: 'a59a76fe767bd9c1fed8d9c007ba1e1978ea4aa5'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the Windows smoke-tested build matches the release tree
+        run: |
+          git diff --exit-code "$WINDOWS_HEAD" "$GITHUB_SHA" -- . ':(exclude).github/workflows/android_release.yml'
+          gh run view "$WINDOWS_RUN" --repo "$GITHUB_REPOSITORY" --json conclusion,headSha,workflowName \
+            | jq -e --arg head "$WINDOWS_HEAD" \
+              '.headSha == $head and .conclusion == "success" and .workflowName == "Windows release check"'
+          gh run download "$WINDOWS_RUN" --repo "$GITHUB_REPOSITORY" --name windows-x64 --dir release-assets
+          unzip -tq release-assets/HaiSchedule-v1.1.1-windows-x64.zip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-android-v1.1.1
+          path: release-assets
+      - name: Upload all four assets, verify their hashes, then publish
+        run: |
+          tag=v1.1.1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'A release with this tag already exists; leaving it untouched.'
+            exit 1
+          fi
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]]; then
+            echo 'This tag already exists; leaving it untouched.'
+            exit 1
+          fi
+          files=(
+            "release-assets/HaiSchedule-$tag-android-armeabi-v7a.apk"
+            "release-assets/HaiSchedule-$tag-android-arm64-v8a.apk"
+            "release-assets/HaiSchedule-$tag-android-x86_64.apk"
+            "release-assets/HaiSchedule-$tag-windows-x64.zip"
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+          cp release_notes.md "$RUNNER_TEMP/release-notes.md"
+          printf '\n验证：三个 Android APK 签名均与 v1.1.0 一致；x86_64 模拟器覆盖安装并启动通过；Windows x64 便携包解压启动通过。\n' \
+            >> "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md" "${files[@]}"
+          id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > "$RUNNER_TEMP/release-draft.json"
+          jq -e --arg sha "$GITHUB_SHA" '.draft and .target_commitish == $sha and (.assets | length == 4)' "$RUNNER_TEMP/release-draft.json"
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg name "${file##*/}" --arg digest "$digest" \
+              '.assets | any(.name == $name and .state == "uploaded" and .digest == $digest)' \
+              "$RUNNER_TEMP/release-draft.json"
+          done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,url,assets \
+            --jq 'select(.isDraft == false and .isPrerelease == false and (.assets | length == 4)) | .url'
