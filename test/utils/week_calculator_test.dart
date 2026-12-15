@@ -18,4 +18,12 @@ void main() {
     final weeks = WeekCalculator(semesterStart: DateTime(2026, 3, 2, 15));
     expect(weeks.getWeekNumber(DateTime(2026, 3, 9)), 2);
   });
+
+  test('slot dates stay on the requested weekday across offset changes', () {
+    final weeks = WeekCalculator.hainanuSemester('20261');
+    final tuesday = DateTime(2026, 12, 15);
+    expect(weeks.getWeekMonday(15), DateTime(2026, 12, 14));
+    expect(weeks.getDate(15, DateTime.tuesday), tuesday);
+    expect(weeks.getWeekNumber(tuesday), 15);
+  });
 }
