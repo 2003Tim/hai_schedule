@@ -1,7 +1,14 @@
-name: Sign Android v1.1.1
+name: Release v1.1.1
 
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/android_release.yml']
+
+concurrency:
+  group: v1.1.1-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -101,3 +108,68 @@ jobs:
           name: signed-android-v1.1.1
           path: release-assets/*.apk
           if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/master'
+    needs: signed-apks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WINDOWS_RUN: '49446766346'
+      WINDOWS_HEAD: 'a59a76fe767bd9c1fed8d9c007ba1e1978ea4aa5'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the Windows smoke-tested build matches the release tree
+        run: |
+          git diff --exit-code "$WINDOWS_HEAD" "$GITHUB_SHA" -- . ':(exclude).github/workflows/android_release.yml'
+          gh run view "$WINDOWS_RUN" --repo "$GITHUB_REPOSITORY" --json conclusion,headSha,workflowName \
+            | jq -e --arg head "$WINDOWS_HEAD" \
+              '.headSha == $head and .conclusion == "success" and .workflowName == "Windows release check"'
+          gh run download "$WINDOWS_RUN" --repo "$GITHUB_REPOSITORY" --name windows-x64 --dir release-assets
+          unzip -tq release-assets/HaiSchedule-v1.1.1-windows-x64.zip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-android-v1.1.1
+          path: release-assets
+      - name: Upload all four assets, verify their hashes, then publish
+        run: |
+          tag=v1.1.1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'A release with this tag already exists; leaving it untouched.'
+            exit 1
+          fi
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]]; then
+            echo 'This tag already exists; leaving it untouched.'
+            exit 1
+          fi
+          files=(
+            "release-assets/HaiSchedule-$tag-android-armeabi-v7a.apk"
+            "release-assets/HaiSchedule-$tag-android-arm64-v8a.apk"
+            "release-assets/HaiSchedule-$tag-android-x86_64.apk"
+            "release-assets/HaiSchedule-$tag-windows-x64.zip"
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+          cp release_notes.md "$RUNNER_TEMP/release-notes.md"
+          printf '\n验证：三个 Android APK 签名均与 v1.1.0 一致；x86_64 模拟器覆盖安装并启动通过；Windows x64 便携包解压启动通过。\n' \
+            >> "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md" "${files[@]}"
+          id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > "$RUNNER_TEMP/release-draft.json"
+          jq -e --arg sha "$GITHUB_SHA" '.draft and .target_commitish == $sha and (.assets | length == 4)' "$RUNNER_TEMP/release-draft.json"
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg name "${file##*/}" --arg digest "$digest" \
+              '.assets | any(.name == $name and .state == "uploaded" and .digest == $digest)' \
+              "$RUNNER_TEMP/release-draft.json"
+          done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,url,assets \
+            --jq 'select(.isDraft == false and .isPrerelease == false and (.assets | length == 4)) | .url'
