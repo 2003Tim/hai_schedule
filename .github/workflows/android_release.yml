@@ -43,11 +43,7 @@ jobs:
           # QEMU links libpulse even when started with -no-audio.
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends libpulse0
-          qemu="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
-          ldd "$qemu" > "$RUNNER_TEMP/qemu-dependencies.txt"
-          if grep 'not found' "$RUNNER_TEMP/qemu-dependencies.txt"; then
-            exit 1
-          fi
+          # Use the SDK launcher, which sets up QEMU's bundled library paths.
           "$ANDROID_HOME/emulator/emulator" -version
       - run: flutter pub get --enforce-lockfile
       # A standalone pub get registers dev plugins. Regenerate for release before --no-pub.
