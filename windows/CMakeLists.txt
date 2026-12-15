@@ -60,6 +60,17 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# These two pinned C++/WinRT plugins still use experimental coroutines.
+# MSVC's STL now rejects that header unless the compatibility opt-in is set.
+if(MSVC)
+  foreach(legacy_plugin IN ITEMS flutter_local_notifications_windows webview_windows_plugin)
+    if(TARGET ${legacy_plugin})
+      target_compile_definitions(${legacy_plugin} PRIVATE
+        _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+    endif()
+  endforeach()
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
