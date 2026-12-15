@@ -83,8 +83,11 @@ void main() {
     expect(events[1].startSection, 5);
   });
 
-  test('add override creates temporary silence event', () {
-    final events = ClassSilencePlanner.buildEvents(
+  List<SilenceScheduleEvent> planTuesdayClass({
+    required tz.TZDateTime now,
+    required tz.TZDateTime horizonEnd,
+  }) {
+    return ClassSilencePlanner.buildEvents(
       courses: const [],
       overrides: const [
         ScheduleOverride(
@@ -102,9 +105,43 @@ void main() {
         totalWeeks: 20,
       ),
       timeConfig: SchoolTimeConfig.hainanuDefault(),
-      now: tz.TZDateTime(location, 2026, 3, 2, 0, 0),
-      horizonEnd: tz.TZDateTime(location, 2026, 3, 8, 23, 59),
+      now: now,
+      horizonEnd: horizonEnd,
       location: location,
+    );
+  }
+
+  test('a short overnight window includes the following morning silence', () {
+    final events = planTuesdayClass(
+      now: tz.TZDateTime(location, 2026, 3, 2, 19),
+      horizonEnd: tz.TZDateTime(location, 2026, 3, 3, 8),
+    );
+    expect(
+      events.single.startAtMillis,
+      tz.TZDateTime(location, 2026, 3, 3, 7, 40).millisecondsSinceEpoch,
+    );
+  });
+
+  test(
+    'the same-day cutoff is inclusive and excludes later silence events',
+    () {
+      final now = tz.TZDateTime(location, 2026, 3, 3, 7);
+      final cutoff = tz.TZDateTime(location, 2026, 3, 3, 7, 40);
+      expect(planTuesdayClass(now: now, horizonEnd: cutoff), hasLength(1));
+      expect(
+        planTuesdayClass(
+          now: now,
+          horizonEnd: cutoff.subtract(const Duration(seconds: 1)),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test('add override creates temporary silence event', () {
+    final events = planTuesdayClass(
+      now: tz.TZDateTime(location, 2026, 3, 2),
+      horizonEnd: tz.TZDateTime(location, 2026, 3, 8, 23, 59),
     );
 
     expect(events, hasLength(1));

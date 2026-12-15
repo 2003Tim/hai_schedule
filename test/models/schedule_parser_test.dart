@@ -3,6 +3,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hai_schedule/models/schedule_parser.dart';
 
 void main() {
+  test('numeric strings and bad optional metadata preserve course slots', () {
+    final payload = _samplePayload();
+    final row = payload['datas']['cxkb']['rows'][0] as Map;
+    row['XF'] = ' 2.5 ';
+    row['ZXS'] = '32.0';
+    final course = ScheduleParser.parseApiResponse(payload).single;
+    expect(course.credits, 2.5);
+    expect(course.totalHours, 32);
+    expect(course.slots, hasLength(3));
+
+    row['XF'] = 'NaN';
+    row['ZXS'] = '无';
+    final fallback = ScheduleParser.parseApiResponse(payload).single;
+    expect(fallback.credits, 0);
+    expect(fallback.totalHours, 0);
+    expect(fallback.slots, hasLength(3));
+  });
+
   test('ScheduleParser merges split week segments for the same slot', () {
     final courses = ScheduleParser.parseApiResponse(_samplePayload());
 

@@ -38,11 +38,20 @@ class ClassReminderPlanner {
     required String payloadType,
   }) {
     final occurrences = <ReminderOccurrence>[];
-    final startDate = DateTime(now.year, now.month, now.day);
-    final totalDays = horizonEnd.difference(now).inDays + 1;
+    // UTC here represents a school calendar date, not the event instant.
+    DateTime schoolDate(tz.TZDateTime instant) {
+      final local = tz.TZDateTime.from(instant, location);
+      return DateTime.utc(local.year, local.month, local.day);
+    }
 
-    for (var offset = 0; offset < totalDays; offset++) {
-      final day = startDate.add(Duration(days: offset));
+    // A reminder before midnight can belong to tomorrow's class.
+    final lead = Duration(minutes: leadMinutes);
+    final endDate = schoolDate(horizonEnd.add(lead));
+    for (
+      var day = schoolDate(now);
+      !day.isAfter(endDate);
+      day = day.add(const Duration(days: 1))
+    ) {
       final week = weekCalc.getWeekNumber(day);
       if (week <= 0 || week > weekCalc.totalWeeks) continue;
 
@@ -75,7 +84,7 @@ class ClassReminderPlanner {
           startHour,
           startMinute,
         );
-        final remindAt = classStart.subtract(Duration(minutes: leadMinutes));
+        final remindAt = classStart.subtract(lead);
 
         if (!remindAt.isAfter(now)) continue;
         if (remindAt.isAfter(horizonEnd)) continue;

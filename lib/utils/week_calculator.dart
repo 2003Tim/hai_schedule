@@ -12,7 +12,14 @@ class WeekCalculator {
   /// 返回值可能超过 totalWeeks（学期结束后继续计数）。
   int getWeekNumber([DateTime? date]) {
     date ??= DateTime.now();
-    final diff = date.difference(semesterStart).inDays;
+    // Compare calendar days, not elapsed 24-hour periods.
+    final day = DateTime.utc(date.year, date.month, date.day);
+    final firstDay = DateTime.utc(
+      semesterStart.year,
+      semesterStart.month,
+      semesterStart.day,
+    );
+    final diff = day.difference(firstDay).inDays;
     if (diff < 0) return 0;
     return (diff ~/ 7) + 1;
   }
@@ -25,12 +32,12 @@ class WeekCalculator {
 
   /// 获取指定周次的周一日期
   DateTime getWeekMonday(int weekNumber) {
-    return semesterStart.add(Duration(days: (weekNumber - 1) * 7));
+    return getDate(weekNumber, DateTime.monday);
   }
 
   /// 获取指定周次某天的日期
   DateTime getDate(int weekNumber, int weekday) {
-    return getWeekMonday(weekNumber).add(Duration(days: weekday - 1));
+    return _shiftCalendarDays(semesterStart, (weekNumber - 1) * 7 + weekday - 1);
   }
 
   /// 根据学期码自动推算开学日期。
@@ -79,8 +86,22 @@ class WeekCalculator {
     return '${year - 1}2';
   }
 
+  static DateTime _shiftCalendarDays(DateTime date, int days) {
+    final createDate = date.isUtc ? DateTime.utc : DateTime.new;
+    return createDate(
+      date.year,
+      date.month,
+      date.day + days,
+      date.hour,
+      date.minute,
+      date.second,
+      date.millisecond,
+      date.microsecond,
+    );
+  }
+
   static DateTime _firstMondayOnOrAfter(DateTime date) {
     final offset = (DateTime.monday - date.weekday + 7) % 7;
-    return date.add(Duration(days: offset));
+    return _shiftCalendarDays(date, offset);
   }
 }

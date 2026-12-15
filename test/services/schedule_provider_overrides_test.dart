@@ -46,6 +46,64 @@ void main() {
 
   group('ScheduleProvider override validation', () {
     test(
+      'syncing a different semester preserves both sets of overrides',
+      () async {
+        final provider = ScheduleProvider();
+        addTearDown(provider.dispose);
+        await provider.ready;
+        await provider.setCourses([
+          _buildCourse(teacher: '张老师', slotTeacher: ''),
+        ], semesterCode: '20252');
+        await provider.upsertOverride(
+          ScheduleOverride(
+            id: 'cancel-a',
+            semesterCode: '20252',
+            dateKey: _dateKey(provider.getDateForSlot(1, 1)),
+            weekday: 1,
+            startSection: 1,
+            endSection: 2,
+            type: ScheduleOverrideType.cancel,
+            targetCourseId: 'course-1',
+            courseName: '高等数学',
+            teacher: '张老师',
+            location: '教一-101',
+            sourceCourseName: '高等数学',
+            sourceTeacher: '张老师',
+            sourceLocation: '教一-101',
+            sourceStartSection: 1,
+            sourceEndSection: 2,
+          ),
+        );
+        expect(provider.overrides.single.status, ScheduleOverrideStatus.normal);
+
+        const added = ScheduleOverride(
+          id: 'add-b',
+          semesterCode: '20251',
+          dateKey: '2025-09-01',
+          weekday: 1,
+          startSection: 1,
+          endSection: 2,
+          type: ScheduleOverrideType.add,
+          courseName: '实验课',
+        );
+        await AppStorage.instance.saveScheduleOverrides([
+          added,
+        ], semesterCode: '20251');
+
+        await provider.setCourses([], semesterCode: '20251');
+        final saved = await AppStorage.instance.loadScheduleOverrides(
+          semesterCode: '20251',
+        );
+        expect(saved.map((entry) => entry.id), [added.id]);
+        expect(provider.overrides.map((entry) => entry.id), [added.id]);
+
+        await provider.switchSemester('20252');
+        expect(provider.overrides.single.id, 'cancel-a');
+        expect(provider.overrides.single.status, ScheduleOverrideStatus.normal);
+      },
+    );
+
+    test(
       'cancel override stays active when teacher comes from course',
       () async {
         final provider = ScheduleProvider();

@@ -53,7 +53,7 @@ class ScheduleProvider extends ChangeNotifier {
   int get selectedWeek => _selectedWeek;
   WeekCalculator get weekCalc => _weekCalc;
   SchoolTimeConfig get timeConfig => _timeConfig;
-  int get todayWeekday => _weekCalc.getTodayWeekday();
+  int get todayWeekday => _weekCalc.getTodayWeekday(_now());
   String? get currentSemesterCode => _currentSemesterCode;
   List<String> get availableSemesterCodes => _availableSemesterCodes;
   List<SemesterOption> get availableSemesterOptions =>
@@ -63,7 +63,9 @@ class ScheduleProvider extends ChangeNotifier {
   int get displayDays => _displayDays;
   bool get showNonCurrentWeek => _showNonCurrentWeek;
 
-  ScheduleProvider() {
+  final DateTime Function() _now;
+
+  ScheduleProvider({DateTime Function() now = DateTime.now}) : _now = now {
     _timeConfig = SchoolTimeConfig.hainanuDefault();
     _applySemesterContext(null);
   }
@@ -83,7 +85,7 @@ class ScheduleProvider extends ChangeNotifier {
   }
 
   ScheduleTodayNavigationResult goToToday([DateTime? date]) {
-    final targetDate = DateUtils.dateOnly(date ?? DateTime.now());
+    final targetDate = DateUtils.dateOnly(date ?? _now());
     if (!isDateWithinActiveSemester(targetDate)) {
       return ScheduleTodayNavigationResult.outOfRange;
     }
@@ -373,8 +375,14 @@ class ScheduleProvider extends ChangeNotifier {
       rawScheduleJson,
       semesterCode: resolvedSemester,
     );
+    if (resolvedSemester != _currentSemesterCode) {
+      _overrides = await _overrideRepository.load(resolvedSemester);
+    }
     _courses = courses;
-    _currentSemesterCode = resolvedSemester;
+    _applySemesterContext(
+      resolvedSemester,
+      semesterStartOverride: semesterStart,
+    );
     // 只在磁盘有有效数据时才覆盖内存 catalog，避免磁盘空值覆盖
     // mergeKnownSemesterOptions 刚写入的内存数据（竞态防御）。
     final diskCatalog = await _scheduleRepository.loadSemesterCatalog();
@@ -386,10 +394,6 @@ class ScheduleProvider extends ChangeNotifier {
     );
     _availableSemesterOptions = await _stateLoader.loadAvailableSemesterOptions(
       additional: resolvedSemester,
-    );
-    _applySemesterContext(
-      resolvedSemester,
-      semesterStartOverride: semesterStart,
     );
     await _scheduleRepository.saveSemesterSchedule(
       semesterCode: resolvedSemester,
@@ -437,12 +441,16 @@ class ScheduleProvider extends ChangeNotifier {
     String? semesterCode, {
     DateTime? semesterStartOverride,
   }) {
+    // 只在同一学期刷新时保留手选周，不能沿用启动时的临时周次。
+    final semesterChanged = semesterCode != _currentSemesterCode;
+    _currentSemesterCode = semesterCode;
     _weekCalc =
         semesterStartOverride == null
             ? WeekCalculator.hainanuSemester(semesterCode)
             : WeekCalculator(semesterStart: semesterStartOverride);
-    _currentWeek = _weekCalc.getWeekNumber();
-    final desiredWeek = _selectedWeek == 0 ? _currentWeek : _selectedWeek;
+    _currentWeek = _weekCalc.getWeekNumber(_now());
+    final desiredWeek =
+        semesterChanged || _selectedWeek == 0 ? _currentWeek : _selectedWeek;
     _selectedWeek = desiredWeek.clamp(1, _weekCalc.totalWeeks);
   }
 
@@ -469,7 +477,6 @@ class ScheduleProvider extends ChangeNotifier {
     _courses = state.courses;
     _overrides = state.overrides;
     _timeConfig = state.timeConfig;
-    _currentSemesterCode = state.currentSemesterCode;
     _availableSemesterCodes = state.availableSemesterCodes;
     _availableSemesterOptions = state.availableSemesterOptions;
     _knownSemesterCatalog = state.knownSemesterCatalog;

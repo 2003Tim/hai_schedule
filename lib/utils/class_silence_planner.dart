@@ -20,11 +20,18 @@ class ClassSilencePlanner {
     required tz.Location location,
   }) {
     final events = <SilenceScheduleEvent>[];
-    final startDate = DateTime(now.year, now.month, now.day);
-    final totalDays = horizonEnd.difference(now).inDays + 1;
+    // UTC here represents a school calendar date, not the event instant.
+    DateTime schoolDate(tz.TZDateTime instant) {
+      final local = tz.TZDateTime.from(instant, location);
+      return DateTime.utc(local.year, local.month, local.day);
+    }
 
-    for (var offset = 0; offset < totalDays; offset++) {
-      final day = startDate.add(Duration(days: offset));
+    final endDate = schoolDate(horizonEnd);
+    for (
+      var day = schoolDate(now);
+      !day.isAfter(endDate);
+      day = day.add(const Duration(days: 1))
+    ) {
       final week = weekCalc.getWeekNumber(day);
       if (week <= 0 || week > weekCalc.totalWeeks) continue;
 

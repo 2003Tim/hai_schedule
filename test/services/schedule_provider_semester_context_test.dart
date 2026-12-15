@@ -18,6 +18,47 @@ void main() {
   });
 
   test(
+    'cold start selects the restored semester week, not the fallback week',
+    () async {
+      await AppStorage.instance.saveSemesterArchive(
+        semesterCode: '20261',
+        courses: [
+          _course(id: 'math', code: 'MATH', name: '数学', semester: '20261'),
+        ],
+        makeActive: true,
+      );
+      final provider = ScheduleProvider(now: () => DateTime(2026, 12, 15));
+      await provider.ready;
+
+      expect(provider.currentSemesterCode, '20261');
+      expect(provider.currentWeek, 15);
+      expect(provider.selectedWeek, 15);
+
+      provider.selectWeek(1);
+      await provider.reloadFromStorage();
+      expect(provider.selectedWeek, 1);
+    },
+  );
+
+  test('import resets the week only when the semester changes', () async {
+    final provider = ScheduleProvider(now: () => DateTime(2026, 12, 15));
+    await provider.ready;
+    await provider.createSemester('20252');
+    provider.selectWeek(4);
+
+    await provider.setCourses([], semesterCode: '20261');
+    expect(provider.selectedWeek, 15);
+    provider.selectWeek(7);
+    await provider.setCourses([], semesterCode: '20261');
+    expect(provider.selectedWeek, 7);
+
+    await provider.switchSemester('20252');
+    expect(provider.selectedWeek, provider.weekCalc.totalWeeks);
+    await provider.switchSemester('20261');
+    expect(provider.selectedWeek, 15);
+  });
+
+  test(
     'ScheduleProvider uses inferred semester start from imported payload',
     () async {
       final provider = ScheduleProvider();
