@@ -56,7 +56,7 @@
 
 | 层次 | 技术 |
 |---|---|
-| 框架 | Flutter / Dart 3.7+ |
+| 框架 | Flutter 3.41.9（含 Dart 3.11.5；已验证可按锁文件安装） |
 | 状态管理 | Provider（ScheduleProvider、ThemeProvider） |
 | 本地存储 | SharedPreferences + FlutterSecureStorage |
 | HTTP | Dio |
@@ -171,15 +171,19 @@ test/
 
 ## 开发运行
 
+仓库提交了 `pubspec.lock`。建议使用已验证的 Flutter 3.41.9（自带 Dart 3.11.5）。
+锁文件里标注的 SDK 最低版本不保证与 Flutter 自带的依赖版本一致；Flutter 3.38.4 无法原样安装当前锁文件。开始前，Android 开发请配置 Android SDK 和 JDK 17；
+Windows 开发请安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载和 WebView2 Runtime。
+
 ```bash
-flutter pub get
-
-# Windows
-flutter run -d windows
-
-# Android
-flutter run -d android
+flutter --version
+flutter doctor -v
+flutter pub get --enforce-lockfile
+flutter devices
 ```
+
+- Windows：`flutter run -d windows`
+- Android：连接手机或启动模拟器，然后用 `flutter run -d <device-id>`，将 `<device-id>` 替换为 `flutter devices` 输出中的实际 ID。
 
 ---
 
