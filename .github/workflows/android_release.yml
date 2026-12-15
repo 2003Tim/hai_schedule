@@ -41,6 +41,17 @@ jobs:
             'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' \
             'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
       - run: flutter pub get --enforce-lockfile
+      # A standalone pub get registers dev plugins. Regenerate for release before --no-pub.
+      - name: Prepare release-only plugin registration before signing
+        run: |
+          flutter build apk --release --config-only
+          git diff --exit-code -- pubspec.yaml pubspec.lock
+          registrant=android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+          test -s "$registrant"
+          if grep -Fq 'net.jonhanson.flutter_native_splash.' "$registrant"; then
+            echo 'Release registrant still includes the dev-only splash generator.'
+            exit 1
+          fi
       - name: Build release APKs using the protected signing secret
         env:
           SIGNING_ENVELOPE: ${{ secrets.HAISCHEDULE_ANDROID_SIGNING }}
