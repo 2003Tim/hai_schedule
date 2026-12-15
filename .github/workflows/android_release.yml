@@ -45,6 +45,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends libpulse0
           # Use the SDK launcher, which sets up QEMU's bundled library paths.
           "$ANDROID_HOME/emulator/emulator" -version
+      - name: Create and discover the release Android virtual device
+        run: |
+          # SDK tools and the emulator can have different default AVD homes.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hai-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name hai_release --package 'system-images;android-35;google_apis;x86_64' \
+            --path "$ANDROID_AVD_HOME/hai_release.avd"
+          test -s "$ANDROID_AVD_HOME/hai_release.ini"
+          test -s "$ANDROID_AVD_HOME/hai_release.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx hai_release
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" \
+            "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" \
+            >> "$GITHUB_ENV"
       - run: flutter pub get --enforce-lockfile
       # A standalone pub get registers dev plugins. Regenerate for release before --no-pub.
       - name: Prepare release-only plugin registration before signing
@@ -109,8 +125,6 @@ jobs:
           "$emulator" -version
           "$emulator" -accel-check
           df -h "$HOME" "$RUNNER_TEMP"
-          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
-            --name hai_release --package 'system-images;android-35;google_apis;x86_64'
           "$adb" start-server
           "$emulator" -avd hai_release -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot -no-snapstorage -partition-size 2048 -memory 2048 \
