@@ -136,8 +136,8 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
   }
 }
 
-class AndroidLoginWebviewAdapter implements LoginWebviewAdapter {
-  AndroidLoginWebviewAdapter()
+class MobileLoginWebviewAdapter implements LoginWebviewAdapter {
+  MobileLoginWebviewAdapter()
     : _controller =
           WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted);
 

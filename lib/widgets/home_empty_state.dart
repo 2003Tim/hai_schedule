@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'package:hai_schedule/models/schedule_source.dart';
+import 'package:hai_schedule/screens/schedule_demo_screen.dart';
+import 'package:hai_schedule/utils/app_platform.dart';
 
 class HomeEmptyState extends StatelessWidget {
   const HomeEmptyState({
@@ -28,7 +30,7 @@ class HomeEmptyState extends StatelessWidget {
     );
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Card(
           elevation: 0,
@@ -87,6 +89,18 @@ class HomeEmptyState extends StatelessWidget {
                   icon: const Icon(Icons.login_rounded),
                   label: const Text('登录并刷新课表'),
                 ),
+                if (AppPlatform.instance.isIOS)
+                  TextButton.icon(
+                    onPressed:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ScheduleDemoScreen(),
+                          ),
+                        ),
+                    icon: const Icon(Icons.play_circle_outline_rounded),
+                    label: const Text('体验示例课表'),
+                  ),
               ],
             ),
           ),

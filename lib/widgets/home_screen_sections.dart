@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/utils/app_platform.dart';
 import 'package:hai_schedule/widgets/daily_schedule_view.dart';
 import 'package:hai_schedule/widgets/home_day_selector.dart';
 import 'package:hai_schedule/widgets/home_empty_state.dart';
@@ -139,13 +140,14 @@ class HomeOverflowMenu extends StatelessWidget {
               ),
             ),
           _buildGroupTitle(context, '偏好设置'),
-          const PopupMenuItem<HomeMenuAction>(
-            value: HomeMenuAction.reminderSettings,
-            child: _GlassMenuTile(
-              icon: Icons.notifications_active_outlined,
-              title: '课前提醒',
+          if (!AppPlatform.instance.isIOS)
+            const PopupMenuItem<HomeMenuAction>(
+              value: HomeMenuAction.reminderSettings,
+              child: _GlassMenuTile(
+                icon: Icons.notifications_active_outlined,
+                title: '课前提醒',
+              ),
             ),
-          ),
           const PopupMenuItem<HomeMenuAction>(
             value: HomeMenuAction.schoolTimeSettings,
             child: _GlassMenuTile(

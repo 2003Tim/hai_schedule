@@ -8,6 +8,7 @@ import 'package:hai_schedule/services/auth_credentials_service.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
 import 'package:hai_schedule/services/login_expired_exception.dart';
 import 'package:hai_schedule/services/theme_provider.dart';
+import 'package:hai_schedule/utils/app_platform.dart';
 
 class SyncCenterSourceCard extends StatelessWidget {
   const SyncCenterSourceCard({
@@ -283,7 +284,11 @@ class SyncCenterCredentialCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            savedCredential == null
+            AppPlatform.instance.isIOS
+                ? savedCredential == null
+                    ? '未保存账号密码。勾选记住密码后，凭据会存储在本机钥匙串中。'
+                    : '当前账号：${savedCredential!.maskedUsername}。可切换账号或清除已保存的凭据。'
+                : savedCredential == null
                 ? '当前没有保存账号密码。保存后可自动填充登录页，也能在登录态失效后让桌面端恢复登录更顺畅。'
                 : '当前账号：${savedCredential!.maskedUsername}。已支持自动填充登录页、快捷切换账号，以及登录态失效后的前台自动续登。',
             style: TextStyle(
