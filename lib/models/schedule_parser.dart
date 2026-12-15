@@ -85,6 +85,15 @@ class ScheduleParser {
     return null;
   }
 
+  static num _finiteNumber(Object? value) {
+    final number = value is num
+        ? value
+        : value is String
+        ? num.tryParse(value.trim())
+        : null;
+    return number != null && number.isFinite ? number : 0;
+  }
+
   static Course _parseCourseRow(Map<String, dynamic> row) {
     final courseId = row['WID'] as String? ?? '';
     final courseName = row['KCMC'] as String? ?? '';
@@ -98,8 +107,8 @@ class ScheduleParser {
       className: row['BJMC'] as String? ?? '',
       teacher: row['RKJS'] as String? ?? '',
       college: row['KKDW_DISPLAY'] as String? ?? '',
-      credits: (row['XF'] as num?)?.toDouble() ?? 0,
-      totalHours: (row['ZXS'] as num?)?.toInt() ?? 0,
+      credits: _finiteNumber(row['XF']).toDouble(),
+      totalHours: _finiteNumber(row['ZXS']).toInt(),
       semester: row['XNXQDM_DISPLAY'] as String? ?? '',
       campus: row['XQDM_DISPLAY'] as String? ?? '',
       teachingType: row['SKFSDM_DISPLAY'] as String? ?? '',

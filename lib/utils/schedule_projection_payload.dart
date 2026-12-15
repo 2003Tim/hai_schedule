@@ -89,10 +89,12 @@ class ScheduleProjectionPayload {
     required WeekCalculator weekCalc,
     required List<ScheduleSlot> sourceSlots,
   }) {
-    for (final slot in sourceSlots) {
-      if (slot.weekday != item.weekday) continue;
-      if (!_matchesSource(item, slot)) continue;
-      return slot.getAllActiveWeeks();
+    if (item.type != ScheduleOverrideType.add) {
+      for (final slot in sourceSlots) {
+        if (slot.weekday != item.weekday) continue;
+        if (!_matchesSource(item, slot)) continue;
+        return slot.getAllActiveWeeks();
+      }
     }
 
     final date = _parseDateKey(item.dateKey);

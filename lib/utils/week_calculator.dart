@@ -12,7 +12,14 @@ class WeekCalculator {
   /// 返回值可能超过 totalWeeks（学期结束后继续计数）。
   int getWeekNumber([DateTime? date]) {
     date ??= DateTime.now();
-    final diff = date.difference(semesterStart).inDays;
+    // Compare calendar days, not elapsed 24-hour periods.
+    final day = DateTime.utc(date.year, date.month, date.day);
+    final firstDay = DateTime.utc(
+      semesterStart.year,
+      semesterStart.month,
+      semesterStart.day,
+    );
+    final diff = day.difference(firstDay).inDays;
     if (diff < 0) return 0;
     return (diff ~/ 7) + 1;
   }

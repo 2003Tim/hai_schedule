@@ -10,6 +10,53 @@ import 'package:hai_schedule/utils/schedule_projection_payload.dart';
 import 'package:hai_schedule/utils/week_calculator.dart';
 
 void main() {
+  test('a one-off addition only advertises its own week', () {
+    final payload = ScheduleProjectionPayload.build(
+      courses: [
+        Course(
+          id: 'math',
+          code: 'MATH',
+          name: 'Math',
+          className: '',
+          teacher: '',
+          college: '',
+          credits: 0,
+          totalHours: 0,
+          semester: '20252',
+          slots: [
+            ScheduleSlot(
+              courseId: 'math',
+              courseName: 'Math',
+              teacher: '',
+              weekday: 1,
+              startSection: 1,
+              endSection: 2,
+              location: 'A101',
+              weekRanges: [WeekRange(start: 1, end: 3)],
+            ),
+          ],
+        ),
+      ],
+      overrides: const [
+        ScheduleOverride(
+          id: 'extra',
+          semesterCode: '20252',
+          dateKey: '2026-03-23',
+          weekday: 1,
+          startSection: 1,
+          endSection: 2,
+          type: ScheduleOverrideType.add,
+          courseName: 'Lab',
+        ),
+      ],
+      weekCalc: WeekCalculator(semesterStart: DateTime(2026, 3, 2)),
+      timeConfig: SchoolTimeConfig(name: 'Test', classTimes: const []),
+    );
+
+    final overrides = payload['overrides'] as List<Map<String, dynamic>>;
+    expect(overrides.single['activeWeeks'], [4]);
+  });
+
   test('build matches shared projection fixture contract', () async {
     final fixture =
         json.decode(

@@ -373,6 +373,9 @@ class ScheduleProvider extends ChangeNotifier {
       rawScheduleJson,
       semesterCode: resolvedSemester,
     );
+    if (resolvedSemester != _currentSemesterCode) {
+      _overrides = await _overrideRepository.load(resolvedSemester);
+    }
     _courses = courses;
     _currentSemesterCode = resolvedSemester;
     // 只在磁盘有有效数据时才覆盖内存 catalog，避免磁盘空值覆盖
