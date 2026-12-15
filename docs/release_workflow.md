@@ -29,6 +29,8 @@ version: 1.0.7+7
 
 建议至少执行：
 
+使用 `README.md` 中已验证的 Flutter 版本（3.41.9），不要在打包时隐式更新锁文件。
+
 ```bash
 flutter pub get --enforce-lockfile
 flutter analyze
