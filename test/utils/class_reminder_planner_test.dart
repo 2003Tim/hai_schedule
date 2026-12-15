@@ -87,8 +87,12 @@ void main() {
     expect(occurrences[1].payload['startSection'], 5);
   });
 
-  test('add override creates temporary reminder preview item', () {
-    final occurrences = ClassReminderPlanner.buildOccurrences(
+  List<ReminderOccurrence> planTuesdayClass({
+    required tz.TZDateTime now,
+    required tz.TZDateTime horizonEnd,
+    SchoolTimeConfig? timeConfig,
+  }) {
+    return ClassReminderPlanner.buildOccurrences(
       courses: const [],
       overrides: const [
         ScheduleOverride(
@@ -106,12 +110,65 @@ void main() {
         semesterStart: DateTime(2026, 3, 2),
         totalWeeks: 20,
       ),
-      timeConfig: SchoolTimeConfig.hainanuDefault(),
+      timeConfig: timeConfig ?? SchoolTimeConfig.hainanuDefault(),
       leadMinutes: 15,
-      now: tz.TZDateTime(location, 2026, 3, 2, 0, 0),
-      horizonEnd: tz.TZDateTime(location, 2026, 3, 8, 23, 59),
+      now: now,
+      horizonEnd: horizonEnd,
       location: location,
       payloadType: 'class_reminder',
+    );
+  }
+
+  test('a short overnight window includes the following morning reminder', () {
+    final occurrences = planTuesdayClass(
+      now: tz.TZDateTime(location, 2026, 3, 2, 19),
+      horizonEnd: tz.TZDateTime(location, 2026, 3, 3, 8),
+    );
+    expect(
+      occurrences.single.remindAt,
+      tz.TZDateTime(location, 2026, 3, 3, 7, 25),
+    );
+  });
+
+  test(
+    'the same-day cutoff is inclusive and excludes later reminder events',
+    () {
+      final now = tz.TZDateTime(location, 2026, 3, 3, 7);
+      final cutoff = tz.TZDateTime(location, 2026, 3, 3, 7, 25);
+      expect(planTuesdayClass(now: now, horizonEnd: cutoff), hasLength(1));
+      expect(
+        planTuesdayClass(
+          now: now,
+          horizonEnd: cutoff.subtract(const Duration(seconds: 1)),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test('a class after midnight can have a reminder before midnight', () {
+    final occurrences = planTuesdayClass(
+      now: tz.TZDateTime(location, 2026, 3, 2, 23, 30),
+      horizonEnd: tz.TZDateTime(location, 2026, 3, 2, 23, 59),
+      timeConfig: SchoolTimeConfig(
+        name: '夜课',
+        classTimes: [
+          ClassTime(section: 1, startTime: '00:10', endTime: '00:55'),
+          ClassTime(section: 2, startTime: '01:05', endTime: '01:50'),
+        ],
+      ),
+    );
+    expect(
+      occurrences.single.remindAt,
+      tz.TZDateTime(location, 2026, 3, 2, 23, 55),
+    );
+    expect(occurrences.single.payload['date'], '2026-03-03');
+  });
+
+  test('add override creates temporary reminder preview item', () {
+    final occurrences = planTuesdayClass(
+      now: tz.TZDateTime(location, 2026, 3, 2),
+      horizonEnd: tz.TZDateTime(location, 2026, 3, 8, 23, 59),
     );
 
     expect(occurrences, hasLength(1));
