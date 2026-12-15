@@ -96,26 +96,53 @@ jobs:
       - name: Upgrade the public v1.1.0 in an Android emulator
         run: |
           adb="$ANDROID_HOME/platform-tools/adb"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          serial=emulator-5554
           if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
             sudo setfacl -m "u:$USER:rw" /dev/kvm
           fi
+          "$emulator" -version
+          "$emulator" -accel-check
+          df -h "$HOME" "$RUNNER_TEMP"
           printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
             --name hai_release --package 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd hai_release -no-window -no-audio \
-            -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap '"$adb" emu kill >/dev/null 2>&1 || true' EXIT
-          timeout 300 "$adb" wait-for-device
-          for attempt in $(seq 1 90); do
-            if [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+          "$adb" start-server
+          "$emulator" -avd hai_release -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -no-snapstorage -partition-size 2048 -memory 2048 \
+            -gpu swiftshader -feature -Vulkan >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          finish() {
+            status=$?
+            if (( status != 0 )); then
+              echo 'Android emulator diagnostics:'
+              tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+              "$adb" devices -l || true
+            fi
+            "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+          }
+          trap finish EXIT
+          booted=false
+          for attempt in $(seq 1 150); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo 'Android emulator exited during startup.'
+              exit 1
+            fi
+            if [[ "$(timeout 4 "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              booted=true
+              break
+            fi
             sleep 2
           done
-          [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-          "$adb" install "$RUNNER_TEMP/previous.apk"
-          "$adb" install -r release-assets/HaiSchedule-v1.1.1-android-x86_64.apk
-          "$adb" shell am start -W -n com.hainanu.hai_schedule/.MainActivity
-          "$adb" shell dumpsys package com.hainanu.hai_schedule | grep -F 'versionName=1.1.1' > /dev/null
+          if [[ "$booted" != true ]]; then
+            echo 'Android emulator did not finish booting.'
+            exit 1
+          fi
+          "$adb" -s "$serial" install "$RUNNER_TEMP/previous.apk"
+          "$adb" -s "$serial" install -r release-assets/HaiSchedule-v1.1.1-android-x86_64.apk
+          "$adb" -s "$serial" shell am start -W -n com.hainanu.hai_schedule/.MainActivity
+          "$adb" -s "$serial" shell dumpsys package com.hainanu.hai_schedule | grep -F 'versionName=1.1.1' > /dev/null
           sleep 5
-          "$adb" shell pidof com.hainanu.hai_schedule
+          "$adb" -s "$serial" shell pidof com.hainanu.hai_schedule
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: signed-android-v1.1.1
