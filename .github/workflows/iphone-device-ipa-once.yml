@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 34457faafbf0929088c51027564cbdf6bc50cf6a
+          ref: 3eeec4372fa8d724f53bbac0e57e1dbe69526ae5
           persist-credentials: false
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
@@ -21,7 +21,7 @@ jobs:
           cache: true
       - name: Build unsigned iPhoneOS app
         run: |
-          test "$(git rev-parse HEAD)" = "34457faafbf0929088c51027564cbdf6bc50cf6a"
+          test "$(git rev-parse HEAD)" = "3eeec4372fa8d724f53bbac0e57e1dbe69526ae5"
           xcodebuild -version
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
@@ -47,13 +47,13 @@ jobs:
           test ! -e "$app/embedded.mobileprovision"
           mkdir -p ipa-stage/Payload ipa-output
           ditto "$app" ipa-stage/Payload/Runner.app
-          ipa=HaiSchedule-iPhone-34457fa-unsigned.ipa
+          ipa=HaiSchedule-iPhone-3eeec43-unsigned.ipa
           /usr/bin/ditto -c -k --keepParent ipa-stage/Payload "ipa-output/$ipa"
           /usr/bin/unzip -tq "ipa-output/$ipa"
           (cd ipa-output && shasum -a 256 "$ipa" | tee "$ipa.sha256" && shasum -a 256 -c "$ipa.sha256")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HaiSchedule-iPhone-34457fa-unsigned
+          name: HaiSchedule-iPhone-3eeec43-unsigned
           path: ipa-output/
           if-no-files-found: error
           compression-level: 0
