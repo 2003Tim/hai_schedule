@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:hai_schedule/models/school_time.dart';
+import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/services/app_repositories.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/widgets/school_time_sections.dart';
@@ -17,6 +18,7 @@ class SchoolTimeSettingsScreen extends StatefulWidget {
 class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
   final SchoolTimeRepository _schoolTimeRepository = SchoolTimeRepository();
 
+  late final ScheduleSource _editingSource;
   late TextEditingController _nameController;
   late List<ClassTime> _classTimes;
   bool _saving = false;
@@ -54,7 +56,9 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
   @override
   void initState() {
     super.initState();
-    final config = context.read<ScheduleProvider>().timeConfig;
+    final provider = context.read<ScheduleProvider>();
+    _editingSource = provider.activeScheduleSource;
+    final config = provider.timeConfig;
     _nameController = TextEditingController(text: config.name);
     _classTimes = config.classTimes.map((item) => item.copyWith()).toList();
     _loadGeneratorSettings();
@@ -76,7 +80,9 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
   }
 
   Future<void> _loadGeneratorSettings() async {
-    final settings = await _schoolTimeRepository.loadGeneratorSettings();
+    final settings = await _schoolTimeRepository.loadGeneratorSettings(
+      source: _editingSource,
+    );
     if (!mounted) return;
     setState(() {
       _morningCountController.text = settings.morningCount.toString();
@@ -210,6 +216,7 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
   Future<void> _persistGeneratorSettings() {
     return _schoolTimeRepository.saveGeneratorSettings(
       _buildGeneratorSettings(),
+      source: _editingSource,
     );
   }
 
@@ -236,9 +243,10 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
         false;
     if (!confirmed || !mounted) return;
     final provider = context.read<ScheduleProvider>();
-    await provider.resetTimeConfigToDefault();
+    await provider.resetTimeConfigToDefault(source: _editingSource);
     await _schoolTimeRepository.saveGeneratorSettings(
       SchoolTimeGeneratorSettings.defaults(),
+      source: _editingSource,
     );
     final config = provider.timeConfig;
     if (!mounted) return;
@@ -362,11 +370,12 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
       return;
     }
 
+    final config = _buildTimeConfig(_classTimes);
     setState(() => _saving = true);
     final provider = context.read<ScheduleProvider>();
     try {
       await _persistGeneratorSettings();
-      await provider.updateTimeConfig(_buildTimeConfig(_classTimes));
+      await provider.updateTimeConfig(config, source: _editingSource);
       if (!mounted) return;
       _showSnack('作息时间已保存');
     } finally {
@@ -377,12 +386,14 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
   }
 
   bool _validateClassTimes(List<ClassTime> classTimes) {
-    for (var index = 0; index < classTimes.length; index++) {
-      final item = classTimes[index];
+    final ordered = [...classTimes]
+      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+    for (var index = 0; index < ordered.length; index++) {
+      final item = ordered[index];
       if (item.startMinutes >= item.endMinutes) {
         return false;
       }
-      if (index > 0 && item.startMinutes < classTimes[index - 1].endMinutes) {
+      if (index > 0 && item.startMinutes < ordered[index - 1].endMinutes) {
         return false;
       }
     }

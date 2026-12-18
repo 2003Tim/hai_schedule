@@ -133,7 +133,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
 
             prefs.edit().putString(keyEventsJson, jsonEvents.toString()).apply()
             if (!activeSessionFound) {
-                restoreIfNeeded(context, Long.MAX_VALUE)
+                restoreNow(context)
             }
             writeBuildState(
                 context = context,
@@ -164,14 +164,14 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                 writeBuildState(
                     context = context,
                     scheduledCount = 0,
-                    horizonEndMillis = Calendar.getInstance().apply {
+                    horizonEndMillis = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
                         add(Calendar.DAY_OF_YEAR, 7)
                     }.timeInMillis,
                 )
                 return
             }
 
-            val events = payload.buildOccurrences(Calendar.getInstance(), 7).map { occurrence ->
+            val events = payload.buildOccurrences(Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")), 7).map { occurrence ->
                 mapOf<String, Any?>(
                     "id" to "${occurrence.dateKey}-${occurrence.courseId}-${occurrence.startSection}-${occurrence.endSection}",
                     "courseName" to occurrence.courseName,
@@ -187,7 +187,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                 writeBuildState(
                     context = context,
                     scheduledCount = 0,
-                    horizonEndMillis = Calendar.getInstance().apply {
+                    horizonEndMillis = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
                         add(Calendar.DAY_OF_YEAR, 7)
                     }.timeInMillis,
                 )
@@ -202,14 +202,8 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                 alarmManager.cancel(createEndIntent(context, event.id, event.endAtMillis))
             }
 
-            restoreImmediatelyIfNeeded(context)
-
-            prefs(context).edit()
-                .remove(keyEventsJson)
-                .remove(keyPreviousRingerMode)
-                .remove(keyActiveUntilMillis)
-                .remove(keyHasSnapshot)
-                .apply()
+            restoreNow(context)
+            prefs(context).edit().remove(keyEventsJson).apply()
 
             if (clearBuildState) {
                 clearBuildState(context)
@@ -231,7 +225,12 @@ class ClassSilenceScheduler : BroadcastReceiver() {
         }
 
         fun restoreNow(context: Context) {
-            restoreImmediatelyIfNeeded(context)
+            if (!hasPolicyAccess(context)) return
+            try {
+                restoreImmediatelyIfNeeded(context)
+            } catch (_: SecurityException) {
+                return
+            }
             prefs(context).edit()
                 .remove(keyPreviousRingerMode)
                 .remove(keyActiveUntilMillis)
@@ -243,10 +242,9 @@ class ClassSilenceScheduler : BroadcastReceiver() {
             if (!hasPolicyAccess(context)) return
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val prefs = prefs(context)
-            val now = System.currentTimeMillis()
             val activeUntil = prefs.getLong(keyActiveUntilMillis, 0L)
 
-            if (activeUntil <= now) {
+            if (!prefs.getBoolean(keyHasSnapshot, false)) {
                 prefs.edit()
                     .putBoolean(keyHasSnapshot, true)
                     .putInt(keyPreviousRingerMode, audioManager.ringerMode)
@@ -267,8 +265,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
             val now = System.currentTimeMillis()
             val activeUntil = prefs.getLong(keyActiveUntilMillis, 0L)
             if (activeUntil == 0L) return
-            if (triggerEndAtMillis < activeUntil && now < activeUntil) return
-            if (now < activeUntil) return
+            if (triggerEndAtMillis < activeUntil || now + 5_000L < activeUntil) return
 
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             if (prefs.getBoolean(keyHasSnapshot, false)) {
@@ -276,7 +273,11 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                     keyPreviousRingerMode,
                     AudioManager.RINGER_MODE_NORMAL,
                 )
-                audioManager.ringerMode = previousMode
+                try {
+                    audioManager.ringerMode = previousMode
+                } catch (_: SecurityException) {
+                    return
+                }
             }
 
             prefs.edit()
@@ -418,7 +419,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
         ) {
             flutterPrefs(context).edit()
                 .putString(flutterLastBuildTimeKey, isoNow())
-                .putInt(flutterScheduledCountKey, scheduledCount)
+                .putLong(flutterScheduledCountKey, scheduledCount.toLong())
                 .apply()
 
             val editor = flutterPrefs(context).edit()
@@ -434,7 +435,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
             flutterPrefs(context).edit()
                 .remove(flutterLastBuildTimeKey)
                 .remove(flutterHorizonEndKey)
-                .putInt(flutterScheduledCountKey, 0)
+                .putLong(flutterScheduledCountKey, 0L)
                 .apply()
         }
 

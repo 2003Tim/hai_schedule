@@ -189,13 +189,6 @@ class ScheduleStateLoader {
             json.decode(cache.rawScheduleJson!) as Map<String, dynamic>;
         final parsedCourses = ScheduleParser.parseApiResponse(data);
         if (parsedCourses.isNotEmpty) {
-          await _scheduleRepository.saveSemesterSchedule(
-            semesterCode:
-                cache.semesterCode ?? await resolveTargetSemesterCode(null),
-            rawScheduleJson: cache.rawScheduleJson,
-            courses: parsedCourses,
-            makeActive: true,
-          );
           return parsedCourses;
         }
       } catch (error) {

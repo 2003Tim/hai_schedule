@@ -90,7 +90,7 @@ class TodayScheduleWidgetProvider : HomeWidgetProvider() {
             val indicators = loadIndicators(context)
             val statePrefs = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
             val dayOffset = statePrefs.getInt(offsetKey(appWidgetId), 0)
-            val target = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
+            val target = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
 
             bindButtons(context, views, appWidgetId, dayOffset, appearance)
             bindStaticTheme(views, appearance)
@@ -113,7 +113,7 @@ class TodayScheduleWidgetProvider : HomeWidgetProvider() {
             val payload = ScheduleProjectionSupport.parsePayload(payloadText)
                 ?: throw IllegalStateException("Payload parse failed")
 
-            val now = Calendar.getInstance()
+            val now = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
             val currentWeek = payload.calculateWeek(target)
             val dayRelation = compareDay(target, now)
             val dayLabel = dayOffsetText(dayOffset)

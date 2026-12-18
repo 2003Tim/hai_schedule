@@ -132,6 +132,27 @@ void main() {
       expect(modifyOverride.sourceTeacher, '刘老师');
       expect(modifyOverride.sourceStartSection, 1);
       expect(modifyOverride.sourceEndSection, 2);
+      final edited = buildScheduleOccurrenceOverride(
+        semesterCode: '20252',
+        date: DateTime(2026, 4, 7),
+        weekday: 2,
+        type: ScheduleOverrideType.modify,
+        startSection: 5,
+        endSection: 6,
+        courseName: '更改名称',
+        teacher: '新老师',
+        location: '新地点',
+        note: '',
+        initialOverride: modifyOverride,
+        sourceTeacher: '',
+      );
+      expect(edited.id, modifyOverride.id);
+      expect(edited.targetCourseId, modifyOverride.targetCourseId);
+      expect(edited.sourceCourseName, modifyOverride.sourceCourseName);
+      expect(edited.sourceTeacher, modifyOverride.sourceTeacher);
+      expect(edited.sourceLocation, modifyOverride.sourceLocation);
+      expect(edited.sourceStartSection, modifyOverride.sourceStartSection);
+      expect(edited.sourceEndSection, modifyOverride.sourceEndSection);
     });
   });
 }

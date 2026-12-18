@@ -34,6 +34,8 @@ class ScheduleProvider extends ChangeNotifier {
   List<Course> _courses = [];
   List<ScheduleOverride> _overrides = [];
   final Map<String, List<DisplayScheduleSlot>> _displaySlotCache = {};
+  ScheduleSource _activeScheduleSource = ScheduleSource.graduate;
+  int _restoreGeneration = 0;
   int _currentWeek = 1;
   int _selectedWeek = 0;
   late WeekCalculator _weekCalc;
@@ -52,6 +54,7 @@ class ScheduleProvider extends ChangeNotifier {
 
   List<Course> get courses => _courses;
   List<ScheduleOverride> get overrides => _overrides;
+  ScheduleSource get activeScheduleSource => _activeScheduleSource;
   int get currentWeek => _currentWeek;
   int get selectedWeek => _selectedWeek;
   WeekCalculator get weekCalc => _weekCalc;
@@ -147,6 +150,20 @@ class ScheduleProvider extends ChangeNotifier {
 
   Future<void> reloadFromStorage() async {
     await _restorePersistedState();
+  }
+
+  void refreshCurrentWeek() {
+    final week = _weekCalc.getWeekNumber(_now());
+    if (week == _currentWeek) {
+      // Weekday indicators also change when crossing midnight within a week.
+      notifyListeners();
+      return;
+    }
+    final followsCurrent =
+        _selectedWeek == _currentWeek.clamp(1, _weekCalc.totalWeeks);
+    _currentWeek = week;
+    if (followsCurrent) _selectedWeek = week.clamp(1, _weekCalc.totalWeeks);
+    notifyListeners();
   }
 
   Future<void> refreshKnownSemesterCatalog([
@@ -255,17 +272,30 @@ class ScheduleProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateTimeConfig(SchoolTimeConfig config) async {
+  Future<void> updateTimeConfig(
+    SchoolTimeConfig config, {
+    ScheduleSource? source,
+  }) async {
+    final target =
+        source ?? await _scheduleRepository.captureActiveScheduleSource();
+    await _schoolTimeRepository.save(config, source: target);
+    if (await _scheduleRepository.captureActiveScheduleSource() != target) {
+      return;
+    }
     _timeConfig = config;
-    await _schoolTimeRepository.save(config);
     _invalidateDisplaySlotCache();
     await _syncDerivedOutputs(forceReminderRebuild: true);
     notifyListeners();
   }
 
-  Future<void> resetTimeConfigToDefault() async {
+  Future<void> resetTimeConfigToDefault({ScheduleSource? source}) async {
+    final target =
+        source ?? await _scheduleRepository.captureActiveScheduleSource();
+    await _schoolTimeRepository.reset(source: target);
+    if (await _scheduleRepository.captureActiveScheduleSource() != target) {
+      return;
+    }
     _timeConfig = SchoolTimeConfig.hainanuDefault();
-    await _schoolTimeRepository.reset();
     _invalidateDisplaySlotCache();
     await _syncDerivedOutputs(forceReminderRebuild: true);
     notifyListeners();
@@ -446,6 +476,7 @@ class ScheduleProvider extends ChangeNotifier {
       rawScheduleJson: rawScheduleJson,
       courses: courses,
       makeActive: true,
+      semesterStart: _weekCalc.semesterStart,
     );
     await _revalidateOverridesForSemester(resolvedSemester);
     _invalidateDisplaySlotCache();
@@ -458,7 +489,15 @@ class ScheduleProvider extends ChangeNotifier {
   }
 
   Future<void> _restorePersistedState() async {
+    final generation = ++_restoreGeneration;
+    final source = await _scheduleRepository.captureActiveScheduleSource();
     final state = await _stateLoader.load();
+    if (await _scheduleRepository.captureActiveScheduleSource() != source ||
+        generation != _restoreGeneration) {
+      return;
+    }
+    if (_activeScheduleSource != source) _selectedWeek = 0;
+    _activeScheduleSource = source;
     _applyLoadedState(state);
     await _revalidateOverridesForSemester(state.currentSemesterCode);
     _invalidateDisplaySlotCache();

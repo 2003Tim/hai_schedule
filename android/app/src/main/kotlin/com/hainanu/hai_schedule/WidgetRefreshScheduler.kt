@@ -15,6 +15,10 @@ import java.util.Calendar
 class WidgetRefreshScheduler : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (!hasWidgets(context)) {
+            stop(context)
+            return
+        }
         val action = intent.action
         logd("onReceive: action=$action")
 
@@ -49,7 +53,16 @@ class WidgetRefreshScheduler : BroadcastReceiver() {
         private const val INTERVAL_IDLE = 15 * 60_000L
         private const val INTERVAL_NIGHT = 60 * 60_000L
 
+        private fun hasWidgets(context: Context): Boolean =
+            AppWidgetManager.getInstance(context).getAppWidgetIds(
+                ComponentName(context, TodayScheduleWidgetProvider::class.java),
+            ).isNotEmpty()
+
         fun start(context: Context) {
+            if (!hasWidgets(context)) {
+                stop(context)
+                return
+            }
             scheduleNext(context)
             scheduleDailyReset(context)
         }
@@ -82,7 +95,7 @@ class WidgetRefreshScheduler : BroadcastReceiver() {
         private fun scheduleDailyReset(context: Context) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-            val calendar = Calendar.getInstance().apply {
+            val calendar = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
                 set(Calendar.HOUR_OF_DAY, 6)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
@@ -105,7 +118,7 @@ class WidgetRefreshScheduler : BroadcastReceiver() {
         }
 
         private fun calculateNextInterval(context: Context): Long {
-            val now = Calendar.getInstance()
+            val now = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
             val hour = now.get(Calendar.HOUR_OF_DAY)
             val minute = now.get(Calendar.MINUTE)
             val nowMinutes = hour * 60 + minute

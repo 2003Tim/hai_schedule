@@ -8,6 +8,7 @@ import 'package:hai_schedule/models/undergraduate_schedule_parser.dart';
 import 'package:hai_schedule/utils/login_fetch_bridge_handler.dart';
 import 'package:hai_schedule/utils/login_fetch_payload_parser.dart';
 import 'package:hai_schedule/utils/login_fetch_url_policy.dart';
+import 'package:hai_schedule/utils/portal_origin_policy.dart';
 import 'package:hai_schedule/utils/undergraduate_schedule_login_scripts.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
@@ -41,26 +42,8 @@ class ScheduleLoginFetchService {
           ? UndergraduateScheduleLoginScripts.loginEntryUrl
           : targetUrl;
 
-  String? normalizeNavigationUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-    final scheme = uri.scheme.toLowerCase();
-    final host = uri.host.toLowerCase();
-    // Defence-in-depth (#S2): every accepted URL must be on a known
-    // university host. Previously the graduate path returned null
-    // unconditionally, which let the WebView accept and run scripts on
-    // arbitrary URLs.
-    if (scheme != 'http' && scheme != 'https') return null;
-    if (host != 'jxgl.hainanu.edu.cn' &&
-        host != 'ehall.hainanu.edu.cn' &&
-        host != 'authserver.hainanu.edu.cn') {
-      return null;
-    }
-    if (scheme == 'http') {
-      return uri.replace(scheme: 'https').toString();
-    }
-    return uri.toString();
-  }
+  String? normalizeNavigationUrl(String url) =>
+      PortalOriginPolicy.normalizeNavigation(url);
 
   bool isLoginUrl(String url) {
     if (source.isGraduate) return LoginFetchUrlPolicy.isLoginUrl(url);

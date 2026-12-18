@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_windows/webview_windows.dart';
 
+import 'package:hai_schedule/utils/portal_origin_policy.dart';
+
 typedef LoginWebviewMessageHandler = void Function(String message);
 typedef LoginWebviewUrlHandler = void Function(String url);
 typedef LoginWebviewUrlNormalizer = String? Function(String url);
@@ -41,6 +43,9 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
 
   String? _latestUrl;
   bool _isReady = false;
+  bool _loadFailed = false;
+  LoginWebviewUrlNormalizer? _normalizeUrl;
+  void Function(String message)? _onLoadError;
 
   @override
   bool get isReady => _isReady;
@@ -54,24 +59,44 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
     LoginWebviewUrlNormalizer? normalizeNavigationUrl,
     void Function(String message)? onLoadError,
   }) async {
+    _normalizeUrl = normalizeNavigationUrl;
+    _onLoadError = onLoadError;
     await _controller.initialize();
+    // This is enforced before navigation commits, including page redirects.
+    await _controller.setPortalNavigationPolicy();
+
+    _subscriptions.add(
+      _controller.onLoadError.listen((error) {
+        _loadFailed = true;
+        _onLoadError?.call('登录页面加载失败（${error.name}），请重试。');
+      }),
+    );
 
     _subscriptions.add(
       _controller.webMessage.listen((message) {
-        onMessage(message.toString());
+        if (_latestUrl != null && !_loadFailed) onMessage(message.toString());
       }),
     );
 
     _subscriptions.add(
       _controller.url.listen((url) {
-        _latestUrl = url;
-        onUrlChanged(url);
+        final parsed = Uri.tryParse(url);
+        _latestUrl =
+            parsed != null &&
+                    PortalOriginPolicy.permits(parsed) &&
+                    _normalizeUrl?.call(url) != null
+                ? url
+                : null;
       }),
     );
 
     _subscriptions.add(
       _controller.loadingState.listen((state) {
-        if (state == LoadingState.navigationCompleted && _latestUrl != null) {
+        if (state == LoadingState.loading) {
+          _loadFailed = false;
+        } else if (state == LoadingState.navigationCompleted &&
+            !_loadFailed &&
+            _latestUrl != null) {
           onUrlChanged(_latestUrl!);
         }
       }),
@@ -88,7 +113,9 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
 
   @override
   Future<void> executeScript(String script) {
-    return _controller.executeScript(script);
+    return _controller.executeScript(
+      '(() => { ${PortalOriginPolicy.javaScriptGuard}\n$script\n})();',
+    );
   }
 
   @override
@@ -98,13 +125,25 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
   }
 
   @override
-  Future<void> loadTargetUrl(String targetUrl) {
-    return _controller.loadUrl(targetUrl);
+  Future<void> loadTargetUrl(String targetUrl) async {
+    final normalized = _normalizeUrl?.call(targetUrl);
+    final parsed = normalized == null ? null : Uri.tryParse(normalized);
+    if (parsed == null || !PortalOriginPolicy.permits(parsed)) {
+      _onLoadError?.call('已阻止非校园 HTTPS 登录地址。');
+      throw StateError('非允许的教务登录地址');
+    }
+    _loadFailed = false;
+    try {
+      await _controller.loadUrl(normalized!);
+    } catch (_) {
+      _onLoadError?.call('无法打开登录页面，请重试。');
+      rethrow;
+    }
   }
 
   @override
   Future<void> stopLoading() {
-    return _controller.executeScript('try { window.stop(); } catch (_) {}');
+    return _controller.stop();
   }
 
   @override
@@ -112,7 +151,8 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
     try {
       final value = await _controller.executeScript('window.location.href');
       if (value is String && value.isNotEmpty) {
-        _latestUrl = value;
+        final parsed = Uri.tryParse(value);
+        if (parsed == null || !PortalOriginPolicy.permits(parsed)) return null;
         return value;
       }
     } catch (_) {

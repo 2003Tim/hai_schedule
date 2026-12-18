@@ -321,10 +321,11 @@ object ScheduleProjectionSupport {
 
         private fun rawWeekNumber(target: Calendar): Int {
             val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Shanghai")
                 isLenient = false
             }
             val startDate = parser.parse(semesterStart) ?: return 0
-            val start = Calendar.getInstance().apply {
+            val start = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
                 time = startDate
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
@@ -602,7 +603,7 @@ object ScheduleProjectionSupport {
     }
 
     private fun firstMondayOnOrAfter(year: Int, month: Int, dayOfMonth: Int): String {
-        val calendar = Calendar.getInstance().apply {
+        val calendar = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, month - 1)
             set(Calendar.DAY_OF_MONTH, dayOfMonth)

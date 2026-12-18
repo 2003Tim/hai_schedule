@@ -1,0 +1,1 @@
+Vendored source of webview_windows 0.4.0, from https://pub.dev/packages/webview_windows/versions/0.4.0. See LICENSE (MIT). The app opts into a native portal navigation and message-source guard; other controllers retain upstream defaults. This local dependency keeps the pre-navigation check reproducible without a separate fork.

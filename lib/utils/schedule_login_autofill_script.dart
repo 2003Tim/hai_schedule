@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:hai_schedule/utils/portal_origin_policy.dart';
+
 class ScheduleLoginAutofillScript {
   static String buildManualLoginObserverScript({required String bridgeCall}) {
     return '''
@@ -185,6 +187,7 @@ class ScheduleLoginAutofillScript {
   }) {
     return '''
       (function() {
+        ${PortalOriginPolicy.javaScriptGuard}
         var runtime = window.__haiScheduleAutofillState = window.__haiScheduleAutofillState || {
           locationKey: '',
           switchRequestedAt: 0,

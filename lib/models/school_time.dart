@@ -19,6 +19,19 @@ class SchoolTimeConfig {
     return (start.startTime, end.endTime);
   }
 
+  /// Preserve section IDs (including undergraduate noon sections 12–15).
+  List<ClassTime> get chronologicalClassTimes => [...classTimes]..sort((a, b) {
+    final byTime = a.startMinutes.compareTo(b.startMinutes);
+    return byTime == 0 ? a.section.compareTo(b.section) : byTime;
+  });
+
+  int compareSectionStarts(int a, int b) {
+    final first = getClassTime(a)?.startMinutes ?? 1440;
+    final second = getClassTime(b)?.startMinutes ?? 1440;
+    final byTime = first.compareTo(second);
+    return byTime == 0 ? a.compareTo(b) : byTime;
+  }
+
   int get totalSections => classTimes.length;
 
   SchoolTimeConfig copyWith({String? name, List<ClassTime>? classTimes}) {

@@ -12,6 +12,7 @@ include: package:flutter_lints/flutter.yaml
 analyzer:
   exclude:
     - files/**
+    - third_party/webview_windows/**
 
 linter:
   # The lint rules applied to this project can be customized in the

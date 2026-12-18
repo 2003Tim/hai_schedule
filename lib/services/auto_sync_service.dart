@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'package:hai_schedule/models/auto_sync_models.dart';
 import 'package:hai_schedule/models/course.dart';
+import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
 import 'package:hai_schedule/utils/auto_sync_course_diff.dart';
 import 'package:hai_schedule/utils/auto_sync_schedule_policy.dart';
@@ -19,7 +20,8 @@ import 'package:hai_schedule/services/dio_client.dart';
 import 'package:hai_schedule/services/invalid_credentials_exception.dart';
 import 'package:hai_schedule/services/login_expired_exception.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
-import 'package:hai_schedule/services/schedule_sync_result_service.dart';
+import 'package:hai_schedule/services/schedule_state_loader.dart';
+import 'package:hai_schedule/utils/week_calculator.dart';
 import 'package:hai_schedule/services/webview_session_cleanup.dart';
 
 export '../models/auto_sync_models.dart';
@@ -45,8 +47,6 @@ class AutoSyncService {
 
   static final ScheduleRepository _scheduleRepository = ScheduleRepository();
   static final SyncRepository _syncRepository = SyncRepository();
-  static final ScheduleSyncResultService _syncResultService =
-      ScheduleSyncResultService();
 
   /// 内部运行实例，承担"互斥锁"与"可注入依赖"职责。
   /// 测试可以通过 [overrideRunnerForTesting] 替换为 mock 实例。
@@ -303,6 +303,27 @@ class AutoSyncService {
       return AutoSyncResult.skipped('已有同步任务正在进行', await loadSnapshot());
     }
 
+    ({ScheduleSource scheduleSource, String semester, int generation})? ticket;
+    final storage = AppStorage.instance;
+
+    Future<bool> stillCurrent() async {
+      final captured = ticket;
+      if (captured == null) return true;
+      return await storage.loadActiveScheduleSource() ==
+              captured.scheduleSource &&
+          await storage.loadActiveSemesterCode() == captured.semester &&
+          await storage.loadAuthGeneration(captured.scheduleSource) ==
+              captured.generation &&
+          !await storage.loadSyncInvalidationFlag(
+            source: captured.scheduleSource,
+          );
+    }
+
+    Future<AutoSyncResult> staleResult() async => AutoSyncResult.skipped(
+      '同步期间课表来源、学期或账号已变化，已丢弃旧结果',
+      await loadSnapshot(),
+    );
+
     try {
       final settings = await loadSettings();
       final ready = await hasCredentialReady();
@@ -329,6 +350,12 @@ class AutoSyncService {
         );
       }
 
+      ticket = (
+        scheduleSource: scheduleSource,
+        semester: semester,
+        generation: await storage.loadAuthGeneration(scheduleSource),
+      );
+      if (!await stillCurrent()) return staleResult();
       await _syncRepository.saveStatus(
         lastAttemptTime: now,
         state: AutoSyncState.syncing.value,
@@ -344,24 +371,48 @@ class AutoSyncService {
             semester: semester,
             cookie: cookie,
             source: scheduleSource,
-            onSemesterCatalogUpdated: provider.refreshKnownSemesterCatalog,
+            onSemesterCatalogUpdated: (catalog) async {
+              if (await stillCurrent()) {
+                await provider.refreshKnownSemesterCatalog(catalog);
+              }
+            },
           )
           .timeout(
             const Duration(seconds: 30),
             onTimeout: () => throw TimeoutException('课表同步超时，请稍后重试'),
           );
 
+      if (!await stillCurrent()) return staleResult();
       final latestCookie = courseRepository.currentCookie;
-      if (latestCookie != null && latestCookie.isNotEmpty) {
-        await _storeCookieSnapshot(latestCookie);
-      }
-      await _persistSuccess(
-        rawScheduleJson: fetchResult.rawJson,
-        semester: semester,
-        courses: fetchResult.courses,
-        provider: provider,
-        source: source,
+      final previous =
+          (await _scheduleRepository.loadCache(semesterCode: semester)).courses;
+      final diff = AutoSyncCourseDiff.buildSummary(
+        previous,
+        fetchResult.courses,
       );
+      final start =
+          ScheduleStateLoader().inferSemesterStartFromRawScheduleJson(
+            fetchResult.rawJson,
+            semesterCode: semester,
+          ) ??
+          WeekCalculator.hainanuSemester(semester).semesterStart;
+      if (!await stillCurrent()) return staleResult();
+      final committed = await storage.storeBackgroundSchedule(
+        source: scheduleSource,
+        semester: semester,
+        authGeneration: ticket.generation,
+        courses: fetchResult.courses,
+        rawScheduleJson: fetchResult.rawJson,
+        semesterStart: start,
+        fetchedAt: DateTime.now(),
+        syncSource: source,
+        diffSummary: diff,
+        message: _buildSuccessMessage(fetchResult.courses.length, diff),
+        cookie: latestCookie,
+      );
+      if (!committed || !await stillCurrent()) return staleResult();
+      await provider.reloadFromStorage();
+      await _scheduleNextAfterSuccess();
 
       final snapshot = await loadSnapshot(semesterCode: semester);
       return AutoSyncResult.success(
@@ -373,6 +424,7 @@ class AutoSyncService {
         snapshot,
       );
     } on InvalidCredentialsException catch (e) {
+      if (!await stillCurrent()) return staleResult();
       await handleCredentialCleared();
       await _markLoginRequired(
         e.message,
@@ -381,6 +433,7 @@ class AutoSyncService {
       );
       return AutoSyncResult.loginRequired(e.message, await loadSnapshot());
     } on LoginExpiredException catch (e) {
+      if (!await stillCurrent()) return staleResult();
       await _clearInvalidCookieSnapshot();
       await _markLoginRequired(
         e.message,
@@ -389,6 +442,7 @@ class AutoSyncService {
       );
       return AutoSyncResult.loginRequired(e.message, await loadSnapshot());
     } catch (e, st) {
+      if (!await stillCurrent()) return staleResult();
       debugPrint('自动同步失败: $e');
       debugPrint('$st');
       final requiresLogin = _looksLikeLoginFailure(e.toString());
@@ -431,21 +485,7 @@ class AutoSyncService {
     return AutoSyncSchedulePolicy.normalizeCustomIntervalMinutes(minutes);
   }
 
-  static Future<void> _persistSuccess({
-    required String rawScheduleJson,
-    required String semester,
-    required List<Course> courses,
-    required ScheduleProvider provider,
-    required String source,
-  }) async {
-    await _syncResultService.applySuccessfulSync(
-      provider: provider,
-      courses: courses,
-      semesterCode: semester,
-      rawScheduleJson: rawScheduleJson,
-      source: source,
-    );
-
+  static Future<void> _scheduleNextAfterSuccess() async {
     final settings = await loadSettings();
     final ready = await hasCredentialReady();
     await _configureBackgroundSync(

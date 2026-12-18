@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import 'package:hai_schedule/utils/app_platform.dart';
-
 import 'package:hai_schedule/services/app_storage.dart';
-import 'package:hai_schedule/services/auto_sync_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/utils/semester_code_formatter.dart';
 import 'package:hai_schedule/widgets/windows_desktop_shell_sections.dart';
@@ -27,12 +24,10 @@ class WindowsDesktopShellScreen extends StatefulWidget {
       _WindowsDesktopShellScreenState();
 }
 
-class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen>
-    with WidgetsBindingObserver {
+class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen> {
   static const _todayOutOfRangeMessage = '今日日期不在当前学期范围内，无法跳转。';
 
   int _selectedIndex = 0;
-  bool _isDesktopForegroundSyncRunning = false;
 
   late final List<_DesktopDestination> _destinations = _buildDestinations();
   final Map<int, Widget> _pageCache = <int, Widget>{};
@@ -40,74 +35,7 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _pageCache[_selectedIndex] = _destinations[_selectedIndex].page;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _maybeRunDesktopForegroundAutoSync();
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _maybeRunDesktopForegroundAutoSync();
-    }
-  }
-
-  Future<void> _maybeRunDesktopForegroundAutoSync() async {
-    if (!AppPlatform.instance.isWindows ||
-        !AutoSyncService.supportsForegroundDesktopAutoSync ||
-        _isDesktopForegroundSyncRunning ||
-        !mounted) {
-      return;
-    }
-
-    final provider = context.read<ScheduleProvider>();
-    final shouldRunNow = await AutoSyncService.shouldSync();
-    if (!shouldRunNow) {
-      await AutoSyncService.ensureBackgroundSchedule();
-      return;
-    }
-
-    final beforeSnapshot = await AutoSyncService.loadSnapshot();
-    if (!mounted) return;
-
-    _isDesktopForegroundSyncRunning = true;
-    try {
-      await AutoSyncService.recordDesktopForegroundSyncStart();
-      if (!mounted) return;
-      final source = await AppStorage.instance.loadActiveScheduleSource();
-      if (!mounted) return;
-
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder:
-              (_) => LoginRouter(
-                initialSemesterCode: provider.currentSemesterCode,
-                source: source,
-              ),
-        ),
-      );
-
-      final afterSnapshot = await AutoSyncService.loadSnapshot();
-      final didUpdate =
-          afterSnapshot.lastFetchTime != null &&
-          (beforeSnapshot.lastFetchTime == null ||
-              afterSnapshot.lastFetchTime!.isAfter(
-                beforeSnapshot.lastFetchTime!,
-              ));
-      if (afterSnapshot.state == AutoSyncState.syncing && !didUpdate) {
-        await AutoSyncService.recordDesktopForegroundSyncIncomplete();
-      }
-    } finally {
-      _isDesktopForegroundSyncRunning = false;
-    }
   }
 
   Future<void> _openLogin() async {
@@ -164,8 +92,9 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen>
     });
   }
 
-  Widget _buildPageHost() {
+  Widget _buildPageHost(Object source) {
     return Stack(
+      key: ValueKey(source),
       fit: StackFit.expand,
       children: _pageCache.entries
           .map((entry) {
@@ -258,6 +187,9 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen>
 
   @override
   Widget build(BuildContext context) {
+    final activeSource = context.select(
+      (ScheduleProvider p) => p.activeScheduleSource,
+    );
     final selectedWeek = context.select<ScheduleProvider, int>(
       (provider) => provider.selectedWeek,
     );
@@ -322,7 +254,7 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen>
             onGoToCurrentWeek: _goToCurrentWeek,
             navItems: navItems,
           ),
-          Expanded(child: _buildPageHost()),
+          Expanded(child: _buildPageHost(activeSource)),
         ],
       ),
     );

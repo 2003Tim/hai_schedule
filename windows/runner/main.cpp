@@ -2,11 +2,22 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <memory>
+
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // Use a kernel-owned handle so every return path releases the instance lock.
+  const HANDLE instance_mutex =
+      ::CreateMutexW(nullptr, FALSE, L"Local\\HaiSchedule.Runner.SingleInstance");
+  const DWORD mutex_error = ::GetLastError();
+  if (!instance_mutex) return EXIT_FAILURE;
+  const std::unique_ptr<void, decltype(&::CloseHandle)> mutex_guard(
+      instance_mutex, &::CloseHandle);
+  if (mutex_error == ERROR_ALREADY_EXISTS) return EXIT_SUCCESS;
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

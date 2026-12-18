@@ -87,8 +87,10 @@ class MainActivity : FlutterActivity() {
                     if (username.isNullOrBlank() || password.isNullOrBlank()) {
                         result.error("INVALID_ARGUMENT", "username/password 不能为空", null)
                     } else {
-                        NativeCredentialStore.save(applicationContext, username, password, source)
-                        result.success(true)
+                        val saved = AutoSyncScheduler.commitIfAuthGenerationMatches(
+                            applicationContext, source, call.argument<Number>("expectedGeneration")?.toLong(),
+                        ) { NativeCredentialStore.save(applicationContext, username, password, source) }
+                        result.success(saved)
                     }
                 }
 

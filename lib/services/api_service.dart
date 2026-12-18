@@ -102,12 +102,13 @@ class ApiService {
         }
 
         final rows = _extractRows(pageData);
-        if (pageNumber == _maxPages &&
-            rows != null &&
-            rows.length >= _pageSize) {
+        if (rows == null) {
+          throw ApiException('课表接口第 $pageNumber 页缺少 rows，未保存课表');
+        }
+        if (pageNumber == _maxPages && rows.length >= _pageSize) {
           throw ApiException('课表分页超出安全上限，请调整分页策略');
         }
-        if (rows == null || rows.length < _pageSize) {
+        if (rows.length < _pageSize) {
           break;
         }
       }

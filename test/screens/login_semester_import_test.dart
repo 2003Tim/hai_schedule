@@ -187,6 +187,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    for (var i = 0; i < 4 && !adapter.disposed; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(adapter.clearCalls, 1);
     expect(adapter.disposed, isTrue);
     expect(await WebviewSessionCleanup.isPending(), isTrue);

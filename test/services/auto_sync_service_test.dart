@@ -84,6 +84,41 @@ void main() {
   });
 
   test(
+    'native invalidation prevents secure credentials from being replayed',
+    () async {
+      await AuthCredentialsService.instance.save(
+        username: 'fixture',
+        password: 'fixture-password',
+      );
+      final old = await AppStorage.instance.loadAuthGeneration(
+        ScheduleSource.graduate,
+      );
+      await AppStorage.instance.setSyncInvalidationFlag(
+        true,
+        source: ScheduleSource.graduate,
+      );
+      channelCalls.clear();
+      expect(await AuthCredentialsService.instance.load(), isNull);
+      expect(SecureStorageMock.read('portal_username'), isNull);
+      expect(SecureStorageMock.read('portal_password'), isNull);
+      expect(channelCalls, isNot(contains('saveCredential')));
+      expect(
+        await AppStorage.instance.loadAuthGeneration(ScheduleSource.graduate),
+        old,
+      );
+      await AuthCredentialsService.instance.save(
+        username: 'fixture-new',
+        password: 'fixture-password-new',
+      );
+      expect(
+        await AppStorage.instance.loadAuthGeneration(ScheduleSource.graduate),
+        greaterThan(old),
+      );
+      expect(await AppStorage.instance.loadSyncInvalidationFlag(), isFalse);
+    },
+  );
+
+  test(
     'handleCredentialCleared invalidates then clears native state in order',
     () async {
       await AuthCredentialsService.instance.save(

@@ -245,9 +245,9 @@ void main() {
     expect(result.courses.single.name, '形势与政策8');
     expect(notified.map((item) => item.code), ['20242']);
     expect(
-      (await AppStorage.instance.loadSemesterCatalog()).map(
-        (item) => item.code,
-      ),
+      (await AppStorage.instance.loadSemesterCatalog(
+        source: ScheduleSource.undergraduate,
+      )).map((item) => item.code),
       ['20242'],
     );
   });

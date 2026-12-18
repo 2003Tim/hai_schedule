@@ -38,6 +38,30 @@ void main() {
       expect(result.schoolTimeConfig.getClassTime(11)?.endTime, '21:55');
       expect(result.schoolTimeConfig.getClassTime(12)?.startTime, '11:35');
       expect(result.schoolTimeConfig.getClassTime(15)?.endTime, '14:20');
+      final times = result.schoolTimeConfig.chronologicalClassTimes;
+      expect(times.map((time) => time.section), [
+        1,
+        2,
+        3,
+        4,
+        12,
+        13,
+        14,
+        15,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+      ]);
+      for (var i = 1; i < times.length; i++) {
+        expect(
+          times[i].startMinutes,
+          greaterThanOrEqualTo(times[i - 1].endMinutes),
+        );
+      }
 
       expect(result.courses, hasLength(1));
       final course = result.courses.single;

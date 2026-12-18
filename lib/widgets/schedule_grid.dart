@@ -4,7 +4,6 @@ import 'package:hai_schedule/models/course.dart';
 import 'package:hai_schedule/models/schedule_override.dart';
 import 'package:hai_schedule/models/school_time.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
-import 'package:hai_schedule/utils/constants.dart';
 import 'package:hai_schedule/widgets/course_card.dart';
 import 'package:hai_schedule/widgets/schedule_day_strip.dart';
 import 'package:hai_schedule/widgets/schedule_slot_dialogs.dart';
@@ -75,6 +74,23 @@ class ScheduleGrid extends StatelessWidget {
     );
   }
 
+  Map<String, List<ClassTime>> _timeGroups(SchoolTimeConfig config) {
+    final groups = <String, List<ClassTime>>{};
+    for (final time in config.chronologicalClassTimes) {
+      final minutes = time.startMinutes;
+      final label =
+          minutes < 11 * 60 + 30
+              ? '上午'
+              : minutes < 14 * 60 + 25
+              ? '中午'
+              : minutes < 19 * 60
+              ? '下午'
+              : '晚上';
+      (groups[label] ??= []).add(time);
+    }
+    return groups;
+  }
+
   Widget _buildTimeColumn(BuildContext context, SchoolTimeConfig config) {
     final theme = Theme.of(context);
     final isLightTheme = theme.brightness == Brightness.light;
@@ -86,13 +102,13 @@ class ScheduleGrid extends StatelessWidget {
             : Colors.white.withValues(alpha: 0.70);
     final children = <Widget>[];
 
-    for (final period in TimePeriod.values) {
+    for (final period in _timeGroups(config).entries) {
       children.add(
         Container(
           height: 18,
           alignment: Alignment.center,
           child: Text(
-            period.label,
+            period.key,
             style: TextStyle(
               fontSize: 9,
               fontWeight: FontWeight.w700,
@@ -103,9 +119,8 @@ class ScheduleGrid extends StatelessWidget {
         ),
       );
 
-      for (int s = period.startSection; s <= period.endSection; s++) {
-        if (s > config.totalSections) break;
-        final ct = config.getClassTime(s)!;
+      for (final ct in period.value) {
+        final s = ct.section;
         children.add(
           GestureDetector(
             onLongPress:
@@ -141,7 +156,7 @@ class ScheduleGrid extends StatelessWidget {
         );
       }
 
-      if (period != TimePeriod.evening) {
+      if (period.key != _timeGroups(config).keys.last) {
         children.add(const SizedBox(height: _periodGap));
       }
     }
@@ -180,7 +195,8 @@ class ScheduleGrid extends StatelessWidget {
             b.isReferenceOnly ? 0 : 1,
           );
           if (referenceCompare != 0) return referenceCompare;
-          final startCompare = a.slot.startSection.compareTo(
+          final startCompare = timeConfig.compareSectionStarts(
+            a.slot.startSection,
             b.slot.startSection,
           );
           if (startCompare != 0) return startCompare;
@@ -210,7 +226,11 @@ class ScheduleGrid extends StatelessWidget {
               displaySlot.slot.startSection,
               timeConfig,
             );
-            final height = displaySlot.slot.sectionSpan * _cellHeight;
+            final height =
+                _offsetForSection(displaySlot.slot.endSection, timeConfig) -
+                top +
+                _cellHeight;
+            if (height <= 0) return const SizedBox.shrink();
             return Positioned(
               top: top,
               left: 0,
@@ -264,15 +284,11 @@ class ScheduleGrid extends StatelessWidget {
   }) {
     final children = <Widget>[];
 
-    for (final period in TimePeriod.values) {
+    for (final period in _timeGroups(timeConfig).entries) {
       children.add(const SizedBox(height: 18));
 
-      for (
-        var section = period.startSection;
-        section <= period.endSection && section <= timeConfig.totalSections;
-        section++
-      ) {
-        final targetSection = section;
+      for (final time in period.value) {
+        final targetSection = time.section;
         children.add(
           _EmptyScheduleCell(
             height: _cellHeight,
@@ -290,7 +306,7 @@ class ScheduleGrid extends StatelessWidget {
         );
       }
 
-      if (period != TimePeriod.evening) {
+      if (period.key != _timeGroups(timeConfig).keys.last) {
         children.add(const SizedBox(height: _periodGap));
       }
     }
@@ -300,16 +316,10 @@ class ScheduleGrid extends StatelessWidget {
 
   double _dayColumnHeight(SchoolTimeConfig timeConfig) {
     var height = 0.0;
-    for (final period in TimePeriod.values) {
+    for (final period in _timeGroups(timeConfig).entries) {
       height += 18;
-      for (
-        var section = period.startSection;
-        section <= period.endSection && section <= timeConfig.totalSections;
-        section++
-      ) {
-        height += _cellHeight;
-      }
-      if (period != TimePeriod.evening) {
+      height += period.value.length * _cellHeight;
+      if (period.key != _timeGroups(timeConfig).keys.last) {
         height += _periodGap;
       }
     }
@@ -318,20 +328,13 @@ class ScheduleGrid extends StatelessWidget {
 
   double _offsetForSection(int section, SchoolTimeConfig timeConfig) {
     var offset = 0.0;
-    for (final period in TimePeriod.values) {
+    for (final period in _timeGroups(timeConfig).entries) {
       offset += 18;
-      for (
-        var currentSection = period.startSection;
-        currentSection <= period.endSection &&
-            currentSection <= timeConfig.totalSections;
-        currentSection++
-      ) {
-        if (currentSection == section) {
-          return offset;
-        }
+      for (final time in period.value) {
+        if (time.section == section) return offset;
         offset += _cellHeight;
       }
-      if (period != TimePeriod.evening) {
+      if (period.key != _timeGroups(timeConfig).keys.last) {
         offset += _periodGap;
       }
     }
@@ -419,13 +422,18 @@ class ScheduleGrid extends StatelessWidget {
   }
 
   bool _validateClassTimes(List<ClassTime> classTimes) {
-    for (var index = 0; index < classTimes.length; index++) {
-      final current = classTimes[index];
+    final ordered =
+        SchoolTimeConfig(
+          name: '',
+          classTimes: classTimes,
+        ).chronologicalClassTimes;
+    for (var index = 0; index < ordered.length; index++) {
+      final current = ordered[index];
       if (current.startMinutes >= current.endMinutes) {
         return false;
       }
       if (index > 0) {
-        final previous = classTimes[index - 1];
+        final previous = ordered[index - 1];
         if (current.startMinutes < previous.endMinutes) {
           return false;
         }
@@ -469,11 +477,8 @@ class ScheduleGrid extends StatelessWidget {
       return _statusNone;
     }
 
-    for (
-      var section = 1;
-      section <= provider.timeConfig.totalSections;
-      section++
-    ) {
+    for (final time in provider.timeConfig.chronologicalClassTimes) {
+      final section = time.section;
       final displaySlot = provider.getDisplaySlotAt(week, weekday, section);
       if (displaySlot == null || !displaySlot.isActive) continue;
       if (displaySlot.slot.startSection != section) continue;

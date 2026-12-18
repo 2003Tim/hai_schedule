@@ -78,7 +78,10 @@ class _MiniScheduleOverlayState extends State<MiniScheduleOverlay> {
         ),
       );
     }
-    slots.sort((a, b) => a.slot.startSection.compareTo(b.slot.startSection));
+    slots.sort(
+      (a, b) =>
+          tc.compareSectionStarts(a.slot.startSection, b.slot.startSection),
+    );
     return slots;
   }
 

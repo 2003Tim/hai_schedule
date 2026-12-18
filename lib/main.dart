@@ -9,6 +9,9 @@ import 'package:hai_schedule/screens/home_screen.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
 import 'package:hai_schedule/screens/windows_desktop_shell_screen.dart';
 import 'package:hai_schedule/services/app_bootstrap.dart';
+import 'package:hai_schedule/services/app_storage.dart';
+import 'package:hai_schedule/services/auto_sync_service.dart';
+import 'package:hai_schedule/screens/login_router.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/services/theme_provider.dart';
 import 'package:hai_schedule/utils/app_titles.dart';
@@ -141,7 +144,9 @@ class WindowsShell extends StatefulWidget {
   State<WindowsShell> createState() => _WindowsShellState();
 }
 
-class _WindowsShellState extends State<WindowsShell> with WindowListener {
+class _WindowsShellState extends State<WindowsShell>
+    with WindowListener, WidgetsBindingObserver {
+  bool _isDesktopForegroundSyncRunning = false;
   bool _isMiniMode = false;
   bool _switching = false;
 
@@ -157,17 +162,88 @@ class _WindowsShellState extends State<WindowsShell> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _handleForeground();
+    });
     _loadWindowPreferences();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     windowManager.removeListener(this);
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _handleForeground();
+  }
+
+  Future<void> _handleForeground() async {
+    if (!mounted) return;
+    final provider = context.read<ScheduleProvider>();
+    await provider.ready;
+    if (!mounted) return;
+    provider.refreshCurrentWeek();
+    await _maybeRunDesktopForegroundAutoSync();
+  }
+
+  Future<void> _maybeRunDesktopForegroundAutoSync() async {
+    if (!AppPlatform.instance.isWindows ||
+        !AutoSyncService.supportsForegroundDesktopAutoSync ||
+        _isDesktopForegroundSyncRunning ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+
+    _isDesktopForegroundSyncRunning = true;
+    try {
+      final provider = context.read<ScheduleProvider>();
+      final shouldRunNow = await AutoSyncService.shouldSync();
+      if (!shouldRunNow) {
+        await AutoSyncService.ensureBackgroundSchedule();
+        return;
+      }
+
+      final beforeSnapshot = await AutoSyncService.loadSnapshot();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+
+      await AutoSyncService.recordDesktopForegroundSyncStart();
+      if (!mounted) return;
+      final source = await AppStorage.instance.loadActiveScheduleSource();
+      if (!mounted) return;
+
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder:
+              (_) => LoginRouter(
+                initialSemesterCode: provider.currentSemesterCode,
+                source: source,
+              ),
+        ),
+      );
+
+      final afterSnapshot = await AutoSyncService.loadSnapshot();
+      final didUpdate =
+          afterSnapshot.lastFetchTime != null &&
+          (beforeSnapshot.lastFetchTime == null ||
+              afterSnapshot.lastFetchTime!.isAfter(
+                beforeSnapshot.lastFetchTime!,
+              ));
+      if (afterSnapshot.state == AutoSyncState.syncing && !didUpdate) {
+        await AutoSyncService.recordDesktopForegroundSyncIncomplete();
+      }
+    } finally {
+      _isDesktopForegroundSyncRunning = false;
+    }
+  }
+
   Future<void> _loadWindowPreferences() async {
     final prefs = await WindowShellPreferencesStore.load();
+    if (!mounted) return;
     setState(() {
       _opacity = prefs.opacity;
       _alwaysOnTop = prefs.alwaysOnTop;

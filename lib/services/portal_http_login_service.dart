@@ -1,10 +1,11 @@
 import 'package:dio/dio.dart';
 
 import 'package:hai_schedule/services/api_service.dart';
-import 'package:hai_schedule/services/app_repositories.dart';
 import 'package:hai_schedule/services/auth_credentials_service.dart';
 import 'package:hai_schedule/services/invalid_credentials_exception.dart';
 import 'package:hai_schedule/services/login_expired_exception.dart';
+import 'package:hai_schedule/utils/portal_cookie_jar.dart';
+import 'package:hai_schedule/utils/portal_origin_policy.dart';
 
 class PortalHttpLoginService {
   static const _indexUrl =
@@ -13,13 +14,22 @@ class PortalHttpLoginService {
       'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36';
 
-  PortalHttpLoginService({SyncRepository? syncRepository})
-    : _syncRepository = syncRepository ?? SyncRepository();
+  PortalHttpLoginService({Dio? client})
+    : _client =
+          client ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 20),
+              receiveTimeout: const Duration(seconds: 20),
+            ),
+          );
 
-  final SyncRepository _syncRepository;
+  final Dio _client;
+  static const _scheduleApi =
+      'https://ehall.hainanu.edu.cn/gsapp/sys/wdkbapp/modules/xskcb/xsjxrwcx.do';
 
   Future<String> loginWithCredential(SavedPortalCredential credential) async {
-    final cookies = <String, String>{};
+    final cookies = PortalCookieJar();
 
     try {
       final indexPage = await _openRequest(
@@ -86,14 +96,11 @@ class PortalHttpLoginService {
         throw const LoginExpiredException();
       }
 
-      final mergedCookie = cookies.entries
-          .map((entry) => '${entry.key}=${entry.value}')
-          .join('; ');
+      final mergedCookie = cookies.headerFor(Uri.parse(_scheduleApi));
       if (mergedCookie.isEmpty) {
         throw const LoginExpiredException();
       }
-
-      await _syncRepository.saveCookieSnapshot(mergedCookie);
+      // The caller validates the current auth generation before persistence.
       return mergedCookie;
     } on LoginExpiredException {
       rethrow;
@@ -104,57 +111,57 @@ class PortalHttpLoginService {
           e.type == DioExceptionType.receiveTimeout) {
         throw ApiException('静默登录超时，请检查网络后重试');
       }
-      throw ApiException('静默登录失败: ${e.message}');
+      throw ApiException('静默登录请求失败，请重新登录');
     } catch (e) {
       if (e is ApiException) rethrow;
-      throw ApiException('静默登录失败: $e');
+      throw ApiException('静默登录失败，请重新登录');
     }
   }
 
   Future<_PortalResponse> _openRequest({
     required String url,
-    required Map<String, String> cookieJar,
+    required PortalCookieJar cookieJar,
     String method = 'GET',
     String? body,
     String? referer,
     bool followRedirects = false,
   }) async {
-    final dio = Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 20),
-        receiveTimeout: const Duration(seconds: 20),
-        followRedirects: false,
-        validateStatus: (status) => status != null && status < 500,
-      ),
-    );
-
     var currentUrl = url;
     var currentMethod = method;
     var currentBody = body;
     var currentReferer = referer;
 
     for (var redirectCount = 0; redirectCount < 8; redirectCount++) {
-      final response = await dio.request<dynamic>(
-        currentUrl,
+      final uri = Uri.tryParse(currentUrl);
+      if (uri == null || !PortalOriginPolicy.permits(uri)) {
+        throw ApiException('静默登录已阻止非校园 HTTPS 地址');
+      }
+      final cookie = cookieJar.headerFor(uri);
+      final refererUri =
+          currentReferer == null ? null : Uri.tryParse(currentReferer);
+      final response = await _client.requestUri<dynamic>(
+        uri,
         data: currentMethod == 'POST' ? currentBody : null,
         options: Options(
           method: currentMethod,
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
           headers: {
             'User-Agent': _userAgent,
             'Accept-Language': 'zh-CN,zh;q=0.9',
             if (currentMethod == 'POST')
               'Content-Type':
                   'application/x-www-form-urlencoded; charset=UTF-8',
-            if (currentReferer != null) 'Referer': currentReferer,
-            if (cookieJar.isNotEmpty)
-              'Cookie': cookieJar.entries
-                  .map((entry) => '${entry.key}=${entry.value}')
-                  .join('; '),
+            if (refererUri != null &&
+                PortalOriginPolicy.permits(refererUri) &&
+                refererUri.origin == uri.origin)
+              'Referer': refererUri.replace(query: '', fragment: '').toString(),
+            if (cookie.isNotEmpty) 'Cookie': cookie,
           },
         ),
       );
 
-      _extractCookies(response.headers, cookieJar);
+      cookieJar.store(uri, response.headers['set-cookie'] ?? const []);
 
       if (followRedirects &&
           response.statusCode != null &&
@@ -182,21 +189,6 @@ class PortalHttpLoginService {
     }
 
     throw ApiException('静默登录失败：重定向次数过多');
-  }
-
-  void _extractCookies(Headers headers, Map<String, String> cookieJar) {
-    final setCookie = headers['set-cookie'];
-    if (setCookie == null) return;
-
-    for (final raw in setCookie) {
-      final part = raw.split(';').first.trim();
-      final index = part.indexOf('=');
-      if (index <= 0) continue;
-      final key = part.substring(0, index).trim();
-      final value = part.substring(index + 1).trim();
-      if (key.isEmpty || value.isEmpty) continue;
-      cookieJar[key] = value;
-    }
   }
 
   _PortalLoginForm? _parseLoginForm(String pageUrl, String html) {

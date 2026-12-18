@@ -105,12 +105,14 @@ class ScheduleRepository {
     String? rawScheduleJson,
     required List<Course> courses,
     bool makeActive = true,
+    DateTime? semesterStart,
   }) {
     return _storage.saveSemesterArchive(
       semesterCode: semesterCode,
       rawScheduleJson: rawScheduleJson,
       courses: courses,
       makeActive: makeActive,
+      semesterStart: semesterStart,
     );
   }
 
@@ -156,18 +158,23 @@ class SchoolTimeRepository {
 
   final AppStorage _storage;
 
-  Future<SchoolTimeConfig> load() => _storage.loadSchoolTimeConfig();
+  Future<SchoolTimeConfig> load({ScheduleSource? source}) =>
+      _storage.loadSchoolTimeConfig(source: source);
 
-  Future<void> save(SchoolTimeConfig config) =>
-      _storage.saveSchoolTimeConfig(config);
+  Future<void> save(SchoolTimeConfig config, {ScheduleSource? source}) =>
+      _storage.saveSchoolTimeConfig(config, source: source);
 
-  Future<SchoolTimeGeneratorSettings> loadGeneratorSettings() =>
-      _storage.loadSchoolTimeGeneratorSettings();
+  Future<SchoolTimeGeneratorSettings> loadGeneratorSettings({
+    ScheduleSource? source,
+  }) => _storage.loadSchoolTimeGeneratorSettings(source: source);
 
-  Future<void> saveGeneratorSettings(SchoolTimeGeneratorSettings settings) =>
-      _storage.saveSchoolTimeGeneratorSettings(settings);
+  Future<void> saveGeneratorSettings(
+    SchoolTimeGeneratorSettings settings, {
+    ScheduleSource? source,
+  }) => _storage.saveSchoolTimeGeneratorSettings(settings, source: source);
 
-  Future<void> reset() => _storage.clearSchoolTimeConfig();
+  Future<void> reset({ScheduleSource? source}) =>
+      _storage.clearSchoolTimeConfig(source: source);
 }
 
 class SyncRepository {

@@ -54,6 +54,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(provider.hasSyncedAtLeastOneSemester, isFalse);
       expect(find.text('学期管理'), findsOneWidget);
+      final graduateHome = tester.state(find.byType(HomeScreen));
+      await AppStorage.instance.saveActiveScheduleSource(
+        ScheduleSource.undergraduate,
+      );
+      await provider.reloadFromStorage();
+      await tester.pumpAndSettle();
+      expect(tester.state(find.byType(HomeScreen)), isNot(same(graduateHome)));
+      expect(find.text('学期管理'), findsNothing);
     },
   );
 

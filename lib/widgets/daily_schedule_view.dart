@@ -19,7 +19,13 @@ class DailyScheduleView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final entries = provider.getDisplaySlotsForDay(week, weekday);
+    final entries =
+        provider.getDisplaySlotsForDay(week, weekday).toList()..sort(
+          (a, b) => provider.timeConfig.compareSectionStarts(
+            a.slot.startSection,
+            b.slot.startSection,
+          ),
+        );
     final date = provider.getDateForSlot(week, weekday);
 
     if (entries.isEmpty) {

@@ -77,7 +77,8 @@ class ClassReminderScheduler : BroadcastReceiver() {
             val flutterPrefs = flutterPrefs(context)
             val leadMinutes =
                 leadMinutesOverride
-                    ?: flutterPrefs.getInt(FLUTTER_LEAD_MINUTES_KEY, 0)
+                    ?: (flutterPrefs.all[FLUTTER_LEAD_MINUTES_KEY] as? Number)?.toInt()
+                    ?: 0
             if (leadMinutes <= 0) {
                 cancel(context)
                 writeBuildState(
@@ -119,7 +120,7 @@ class ClassReminderScheduler : BroadcastReceiver() {
 
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val horizonEndMillis = horizonEndMillis()
-            val occurrences = payload.buildOccurrences(Calendar.getInstance(), 7)
+            val occurrences = payload.buildOccurrences(Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")), 7)
             val stored = JSONArray()
             var scheduledCount = 0
             var exactAlarmEnabled = AlarmSchedulerCompat.canUseExactAlarms(context, alarmManager)
@@ -287,7 +288,7 @@ class ClassReminderScheduler : BroadcastReceiver() {
         ) {
             val editor = flutterPrefs(context).edit()
                 .putString(FLUTTER_LAST_BUILD_TIME_KEY, isoNow())
-                .putInt(FLUTTER_SCHEDULED_COUNT_KEY, scheduledCount)
+                .putLong(FLUTTER_SCHEDULED_COUNT_KEY, scheduledCount.toLong())
                 .putBoolean(FLUTTER_EXACT_ALARM_ENABLED_KEY, exactAlarmEnabled)
 
             if (horizonEndMillis != null) {
@@ -302,13 +303,13 @@ class ClassReminderScheduler : BroadcastReceiver() {
             flutterPrefs(context).edit()
                 .remove(FLUTTER_LAST_BUILD_TIME_KEY)
                 .remove(FLUTTER_HORIZON_END_KEY)
-                .putInt(FLUTTER_SCHEDULED_COUNT_KEY, 0)
+                .putLong(FLUTTER_SCHEDULED_COUNT_KEY, 0L)
                 .putBoolean(FLUTTER_EXACT_ALARM_ENABLED_KEY, false)
                 .apply()
         }
 
         private fun horizonEndMillis(): Long {
-            return Calendar.getInstance().apply {
+            return Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
                 add(Calendar.DAY_OF_YEAR, 7)
             }.timeInMillis
         }

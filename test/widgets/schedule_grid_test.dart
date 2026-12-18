@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hai_schedule/models/course.dart';
+import 'package:hai_schedule/models/school_time.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/services/theme_provider.dart';
@@ -58,6 +59,50 @@ void main() {
       expect(secondTop - firstBottom, moreOrLessEquals(3, epsilon: 0.1));
     },
   );
+
+  testWidgets('noon section 15 renders before afternoon section 5', (
+    tester,
+  ) async {
+    final provider = ScheduleProvider();
+    await provider.ready;
+    await provider.updateTimeConfig(
+      SchoolTimeConfig(
+        name: '本科',
+        classTimes: [
+          ...SchoolTimeConfig.hainanuDefault().classTimes,
+          ClassTime(section: 12, startTime: '11:35', endTime: '12:20'),
+          ClassTime(section: 13, startTime: '12:20', endTime: '13:05'),
+          ClassTime(section: 14, startTime: '13:05', endTime: '13:42'),
+          ClassTime(section: 15, startTime: '13:42', endTime: '14:20'),
+        ],
+      ),
+    );
+    await provider.setCourses([
+      _buildCourse(
+        id: 'noon',
+        name: '中午课程',
+        startSection: 14,
+        endSection: 15,
+        activeWeeks: const [1],
+      ),
+      _buildCourse(
+        id: 'pm',
+        name: '下午课程',
+        startSection: 5,
+        endSection: 6,
+        activeWeeks: const [1],
+      ),
+    ], semesterCode: '20252');
+    await _pumpScheduleGrid(tester, provider: provider, week: 1);
+    final noon = find.byKey(const ValueKey('schedule-card-1-noon-14-15'));
+    final afternoon = find.byKey(const ValueKey('schedule-card-1-pm-5-6'));
+    expect(noon, findsOneWidget);
+    expect(afternoon, findsOneWidget);
+    expect(
+      tester.getBottomLeft(noon).dy,
+      lessThan(tester.getTopLeft(afternoon).dy),
+    );
+  });
 
   testWidgets(
     'schedule grid keeps active courses visible when non-current references overlap',

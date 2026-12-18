@@ -53,8 +53,13 @@ class CourseRepository {
     }
 
     final parsedOptions = SemesterCatalogParser.parseHtml(page.body);
-    await _storage.saveSemesterCatalog(parsedOptions);
-    final persistedCatalog = await _storage.loadSemesterCatalog();
+    await _storage.saveSemesterCatalog(
+      parsedOptions,
+      source: ScheduleSource.graduate,
+    );
+    final persistedCatalog = await _storage.loadSemesterCatalog(
+      source: ScheduleSource.graduate,
+    );
     final isPersistedCatalogValid =
         persistedCatalog.length == parsedOptions.length &&
         parsedOptions.every(persistedCatalog.contains);
@@ -111,7 +116,10 @@ class CourseRepository {
     }
 
     if (parsed.semesterOptions.isNotEmpty) {
-      await _storage.saveSemesterCatalog(parsed.semesterOptions);
+      await _storage.saveSemesterCatalog(
+        parsed.semesterOptions,
+        source: ScheduleSource.undergraduate,
+      );
     }
     // #C1: always notify the callback, even when no semester options were
     // parsed. The graduate branch already does this unconditionally
@@ -119,7 +127,11 @@ class CourseRepository {
     // undergrad sync the in-memory ScheduleProvider.knownSemesterCatalog
     // can permanently lag behind disk.
     if (onSemesterCatalogUpdated != null) {
-      await onSemesterCatalogUpdated(await _storage.loadSemesterCatalog());
+      await onSemesterCatalogUpdated(
+        await _storage.loadSemesterCatalog(
+          source: ScheduleSource.undergraduate,
+        ),
+      );
     }
 
     return CourseFetchResult(

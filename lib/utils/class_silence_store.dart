@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hai_schedule/utils/app_storage_schema.dart';
+import 'package:hai_schedule/utils/app_platform.dart';
 
 class ClassSilenceStoredState {
   final bool enabled;
@@ -21,6 +22,7 @@ class ClassSilenceStore {
 
   static Future<ClassSilenceStoredState> load() async {
     final prefs = await SharedPreferences.getInstance();
+    if (AppPlatform.instance.isAndroid) await prefs.reload();
     return ClassSilenceStoredState(
       enabled: prefs.getBool(AppStorageSchema.classSilenceEnabledKey) ?? false,
       lastBuildTime: _parseTime(

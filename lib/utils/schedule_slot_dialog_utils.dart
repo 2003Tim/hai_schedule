@@ -123,16 +123,22 @@ ScheduleOverride buildScheduleOccurrenceOverride({
     endSection: endSection,
     type: type,
     targetCourseId:
-        type == ScheduleOverrideType.add ? null : sourceSlot?.courseId,
+        type == ScheduleOverrideType.add
+            ? null
+            : initialOverride?.targetCourseId ?? sourceSlot?.courseId,
     courseName: courseName,
     teacher: teacher,
     location: location,
     note: note,
-    sourceCourseName: sourceSlot?.courseName ?? '',
-    sourceTeacher: sourceTeacher,
-    sourceLocation: sourceSlot?.location ?? '',
-    sourceStartSection: sourceSlot?.startSection,
-    sourceEndSection: sourceSlot?.endSection,
+    sourceCourseName:
+        initialOverride?.sourceCourseName ?? sourceSlot?.courseName ?? '',
+    sourceTeacher: initialOverride?.sourceTeacher ?? sourceTeacher,
+    sourceLocation:
+        initialOverride?.sourceLocation ?? sourceSlot?.location ?? '',
+    sourceStartSection:
+        initialOverride?.sourceStartSection ?? sourceSlot?.startSection,
+    sourceEndSection:
+        initialOverride?.sourceEndSection ?? sourceSlot?.endSection,
   );
 }
 

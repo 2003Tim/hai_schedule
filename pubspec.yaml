@@ -13,7 +13,8 @@ dependencies:
   shared_preferences: ^2.2.2
   dio: ^5.4.0
   html: ^0.15.4
-  webview_windows: ^0.4.0
+  webview_windows:
+    path: third_party/webview_windows
   webview_flutter: ^4.10.0
   url_launcher: ^6.2.5
   window_manager: ^0.5.1

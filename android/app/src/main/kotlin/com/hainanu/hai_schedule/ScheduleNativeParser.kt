@@ -33,6 +33,10 @@ object ScheduleNativeParser {
         0xFF7B68EE.toInt(),
     )
 
+    fun parseValidBackgroundCourses(root: JSONObject): List<ParsedCourse>? =
+        if (root.optString("code") != "0" || extractRows(root) == null) null
+        else parseCourses(root).takeIf { it.isNotEmpty() }
+
     fun parseCourses(root: JSONObject): List<ParsedCourse> {
         val rows = extractRows(root) ?: return emptyList()
         return buildList {
@@ -49,7 +53,7 @@ object ScheduleNativeParser {
                         className = row.optString("BJMC"),
                         teacher = teacher,
                         college = row.optString("KKDW_DISPLAY"),
-                        credits = row.optDouble("XF"),
+                        credits = row.optDouble("XF").takeIf { it.isFinite() } ?: 0.0,
                         totalHours = row.optInt("ZXS"),
                         semester = row.optString("XNXQDM_DISPLAY"),
                         campus = row.optString("XQDM_DISPLAY"),
@@ -78,7 +82,7 @@ object ScheduleNativeParser {
                         className = item.optString("className"),
                         teacher = item.optString("teacher"),
                         college = item.optString("college"),
-                        credits = item.optDouble("credits"),
+                        credits = item.optDouble("credits").takeIf { it.isFinite() } ?: 0.0,
                         totalHours = item.optInt("totalHours"),
                         semester = item.optString("semester"),
                         campus = item.optString("campus"),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -39,10 +41,34 @@ class AuthCredentialsService {
   static String _keyForSource(String key, ScheduleSource source) =>
       source.isGraduate ? key : '${source.value}.$key';
 
+  final _sourceTails = <ScheduleSource, Future<void>>{};
+
+  Future<T> _serialize<T>(ScheduleSource source, Future<T> Function() action) {
+    final previous = _sourceTails[source] ?? Future<void>.value();
+    final next = previous.then((_) => action());
+    final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    _sourceTails[source] = tail;
+    unawaited(
+      tail.then((_) {
+        if (identical(_sourceTails[source], tail)) _sourceTails.remove(source);
+      }),
+    );
+    return next;
+  }
+
   Future<SavedPortalCredential?> load({
     ScheduleSource source = ScheduleSource.graduate,
-  }) async {
+  }) => _serialize(source, () => _load(source));
+
+  Future<SavedPortalCredential?> _load(ScheduleSource source) async {
+    final store = AppStorage.instance;
     final usernameKey = _keyForSource(_usernameKey, source);
+    if (await store.loadSyncInvalidationFlag(source: source)) {
+      await _storage.delete(key: usernameKey);
+      await _storage.delete(key: _keyForSource(_passwordKey, source));
+      return null;
+    }
+    final generation = await store.loadAuthGeneration(source);
     final passwordKey = _keyForSource(_passwordKey, source);
     final username = await _storage.read(key: usernameKey);
     final password = await _storage.read(key: passwordKey);
@@ -51,12 +77,18 @@ class AuthCredentialsService {
         password == null ||
         password.isEmpty) {
       final native = await _loadFromNative(source: source);
-      if (native == null) {
+      if (native == null ||
+          await store.loadAuthGeneration(source) != generation ||
+          await store.loadSyncInvalidationFlag(source: source)) {
         return null;
       }
       await _storage.write(key: usernameKey, value: native.username);
       await _storage.write(key: passwordKey, value: native.password);
       return native;
+    }
+    if (await store.loadAuthGeneration(source) != generation ||
+        await store.loadSyncInvalidationFlag(source: source)) {
+      return null;
     }
     if (_isAndroid) {
       try {
@@ -64,6 +96,7 @@ class AuthCredentialsService {
           'username': username,
           'password': password,
           'source': source.value,
+          'expectedGeneration': generation,
         });
       } catch (e) {
         AppLogger.warn('AuthCredentials', 'Native 凭据镜像同步失败（不影响功能）', e);
@@ -76,7 +109,8 @@ class AuthCredentialsService {
     required String username,
     required String password,
     ScheduleSource source = ScheduleSource.graduate,
-  }) async {
+  }) => _serialize(source, () async {
+    await AppStorage.instance.bumpAuthGeneration(source);
     await _storage.write(
       key: _keyForSource(_usernameKey, source),
       value: username,
@@ -96,13 +130,15 @@ class AuthCredentialsService {
         AppLogger.warn('AuthCredentials', 'Native 凭据镜像写入失败（不影响功能）', e);
       }
     }
-    await AppStorage.instance.clearSyncInvalidationFlag();
-  }
+    await AppStorage.instance.clearSyncInvalidationFlag(source: source);
+  });
 
   Future<void> clear({
     bool strict = false,
     ScheduleSource source = ScheduleSource.graduate,
-  }) async {
+  }) => _serialize(source, () async {
+    await AppStorage.instance.bumpAuthGeneration(source);
+    await AppStorage.instance.setSyncInvalidationFlag(true, source: source);
     if (_isAndroid) {
       if (strict) {
         await _nativeChannel.invokeMethod<void>('clearCredential', {
@@ -120,7 +156,7 @@ class AuthCredentialsService {
     }
     await _storage.delete(key: _keyForSource(_usernameKey, source));
     await _storage.delete(key: _keyForSource(_passwordKey, source));
-  }
+  });
 
   Future<SavedPortalCredential?> _loadFromNative({
     required ScheduleSource source,

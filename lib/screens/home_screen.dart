@@ -47,6 +47,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _selectedSource = context.read<ScheduleProvider>().activeScheduleSource;
     _refreshSyncSnapshot();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (AppPlatform.instance.isAndroid) {
@@ -80,6 +81,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final provider = context.read<ScheduleProvider>();
     if (AppPlatform.instance.isAndroid) {
       await provider.reloadFromStorage();
+    } else if (AppPlatform.instance.isIOS) {
+      provider.refreshCurrentWeek();
     }
     await _refreshSyncSnapshot();
 

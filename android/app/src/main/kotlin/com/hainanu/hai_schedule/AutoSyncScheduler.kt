@@ -150,6 +150,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
         private const val KEY_NEXT_SYNC = "next_background_sync_time"
         private const val KEY_COOKIE_SNAPSHOT = "last_auto_sync_cookie"
         private const val KEY_COOKIE_SNAPSHOT_INVALIDATED = "last_auto_sync_cookie_invalidated"
+        private const val KEY_AUTH_GENERATION = "auth_generation"
         private const val KEY_SYNC_INVALIDATION_FLAG = "sync_invalidation_flag"
         private const val KEY_SYNC_WRITING_LOCK = "sync_writing_lock"
         private const val KEY_SCHEDULE_ARCHIVE = "schedule_archive_by_semester"
@@ -198,7 +199,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             prefs.edit().putString(flutterKey(KEY_FREQUENCY, resolvedSource), frequency).apply()
             if (customIntervalMinutes != null) {
                 prefs.edit()
-                    .putInt(flutterKey(KEY_CUSTOM_INTERVAL_MINUTES, resolvedSource), customIntervalMinutes)
+                    .putLong(flutterKey(KEY_CUSTOM_INTERVAL_MINUTES, resolvedSource), customIntervalMinutes.toLong())
                     .apply()
             } else if (frequency != "custom") {
                 prefs.edit().remove(flutterKey(KEY_CUSTOM_INTERVAL_MINUTES, resolvedSource)).apply()
@@ -246,10 +247,8 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 ?: prefs.getString(flutterKey(KEY_FREQUENCY, resolvedSource), "daily")
                 ?: "daily"
             val resolvedCustomIntervalMinutes = customIntervalMinutes
-                ?: prefs.getInt(
-                    flutterKey(KEY_CUSTOM_INTERVAL_MINUTES, resolvedSource),
-                    DEFAULT_CUSTOM_INTERVAL_MINUTES,
-                )
+                ?: (prefs.all[flutterKey(KEY_CUSTOM_INTERVAL_MINUTES, resolvedSource)] as? Number)?.toInt()
+                ?: DEFAULT_CUSTOM_INTERVAL_MINUTES
 
             if (resolvedFrequency == "manual") {
                 cancel(context, clearNextSyncTime = true, source = resolvedSource)
@@ -297,16 +296,45 @@ class AutoSyncScheduler : BroadcastReceiver() {
             }
         }
 
+        private data class SyncTarget(val source: String, val semester: String?, val authGeneration: Long)
+
+        fun commitIfAuthGenerationMatches(context: Context, source: String?, expectedGeneration: Long?, write: () -> Unit): Boolean =
+            synchronized(PREFS_WRITE_LOCK) {
+                if (expectedGeneration != null &&
+                    authGeneration(flutterPrefs(context), normalizeSource(source)) != expectedGeneration) {
+                    return@synchronized false
+                }
+                write()
+                true
+            }
+
+        private fun authGeneration(prefs: SharedPreferences, source: String): Long =
+            (prefs.all[flutterKey(KEY_AUTH_GENERATION, source)] as? Number)?.toLong() ?: 0L
+
+        private fun activeSemester(prefs: SharedPreferences, source: String): String? =
+            prefs.getString(flutterKey(KEY_ACTIVE_SEMESTER, source), null)
+                ?: prefs.getString(flutterKey(KEY_LAST_SEMESTER, source), null)
+                ?: prefs.getString(flutterKey(KEY_LEGACY_SEMESTER, source), null)
+
+        private fun isCurrent(context: Context, prefs: SharedPreferences, target: SyncTarget): Boolean =
+            activeSource(prefs) == target.source &&
+                activeSemester(prefs, target.source) == target.semester &&
+                authGeneration(prefs, target.source) == target.authGeneration &&
+                !isInvalidated(context, target.source)
+
         private fun performSync(
             context: Context,
             retryDepth: Int = 0,
+            previousTarget: SyncTarget? = null,
         ): SyncExecutionResult {
             logd("开始执行后台同步")
             val prefs = flutterPrefs(context)
-            val source = activeSource(prefs)
-            val semester = prefs.getString(flutterKey(KEY_ACTIVE_SEMESTER, source), null)
-                ?: prefs.getString(flutterKey(KEY_LAST_SEMESTER, source), null)
-                ?: prefs.getString(flutterKey(KEY_LEGACY_SEMESTER, source), null)
+            val currentSource = activeSource(prefs)
+            val currentSemester = activeSemester(prefs, currentSource)
+            val target = previousTarget ?: SyncTarget(currentSource, currentSemester, authGeneration(prefs, currentSource))
+            val source = target.source
+            val semester = target.semester
+            if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
             if (source == SOURCE_UNDERGRADUATE) {
                 logd("后台同步终止: 本科课表使用前台登录抓取链路")
                 writeState(
@@ -357,7 +385,8 @@ class AutoSyncScheduler : BroadcastReceiver() {
             val cookie = try {
                 val liveCookie = readMergedLiveCookie()
                 if (!liveCookie.isNullOrBlank()) {
-                    persistCookieSnapshot(context, prefs, liveCookie, source)
+                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                    persistCookieSnapshot(context, prefs, liveCookie, source, target)
                     liveCookie
                 } else {
                     loadStoredCookieSnapshot(context, prefs, source)
@@ -371,7 +400,9 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 val reloginCookie = try {
                     tryBackgroundRelogin(context, source)
                 } catch (e: InvalidCredentialsException) {
-                    handleInvalidCredentials(context, prefs, semester, e.message, source)
+                    if (isCurrent(context, prefs, target)) {
+                        handleInvalidCredentials(context, prefs, semester, e.message, source)
+                    }
                     return SyncExecutionResult(
                         succeeded = false,
                         shouldReschedule = false,
@@ -379,7 +410,8 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 }
                 if (!reloginCookie.isNullOrBlank()) {
                     logd("后台续登成功，准备重试同步")
-                    persistCookieSnapshot(context, prefs, reloginCookie, source)
+                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                    persistCookieSnapshot(context, prefs, reloginCookie, source, target)
                     if (retryDepth >= 1) {
                         logd("后台同步重试次数已达上限，终止重试")
                         writeState(
@@ -392,8 +424,9 @@ class AutoSyncScheduler : BroadcastReceiver() {
                         )
                         return SyncExecutionResult(succeeded = false)
                     }
-                    return performSync(context, retryDepth = retryDepth + 1)
+                    return performSync(context, retryDepth = retryDepth + 1, previousTarget = target)
                 }
+                if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
                 logd("后台续登失败，无法继续同步")
                 clearPersistedCookieSnapshot(context, prefs, source)
                 writeState(
@@ -408,6 +441,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             }
 
             val json = fetchSchedulePayload(cookie, semester)
+            if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
             val responseText = json.toString()
             val code = json.optString("code")
             logd("课表接口返回 code=$code")
@@ -416,7 +450,9 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 val reloginCookie = try {
                     tryBackgroundRelogin(context, source)
                 } catch (e: InvalidCredentialsException) {
-                    handleInvalidCredentials(context, prefs, semester, e.message, source)
+                    if (isCurrent(context, prefs, target)) {
+                        handleInvalidCredentials(context, prefs, semester, e.message, source)
+                    }
                     return SyncExecutionResult(
                         succeeded = false,
                         shouldReschedule = false,
@@ -424,7 +460,8 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 }
                 if (!reloginCookie.isNullOrBlank()) {
                     logd("后台续登成功，正在重试课表接口")
-                    persistCookieSnapshot(context, prefs, reloginCookie, source)
+                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                    persistCookieSnapshot(context, prefs, reloginCookie, source, target)
                     val retryJson = fetchSchedulePayload(reloginCookie, semester)
                     val retryText = retryJson.toString()
                     logd("重试课表接口返回 code=${retryJson.optString("code")}")
@@ -437,10 +474,12 @@ class AutoSyncScheduler : BroadcastReceiver() {
                                 root = retryJson,
                                 rawScheduleJson = retryText,
                                 source = source,
+                                target = target,
                             ),
                         )
                     }
                 }
+                if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
                 logd("后台同步失败: 登录态仍无效")
                 clearPersistedCookieSnapshot(context, prefs, source)
                 writeState(
@@ -462,6 +501,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     root = json,
                     rawScheduleJson = responseText,
                     source = source,
+                    target = target,
                 ),
             )
         }
@@ -473,8 +513,17 @@ class AutoSyncScheduler : BroadcastReceiver() {
             root: JSONObject,
             rawScheduleJson: String,
             source: String,
+            target: SyncTarget,
         ): Boolean {
-            val courses = parseCourses(root)
+            if (!isCurrent(context, prefs, target)) return false
+            val courses = ScheduleNativeParser.parseValidBackgroundCourses(root)
+            if (courses == null) {
+                if (isCurrent(context, prefs, target)) {
+                    writeState(context, state = "failed", message = "后台未收到有效的非空课表，已保留原课表",
+                        error = "empty_or_invalid_schedule", semester = semester, source = source)
+                }
+                return false
+            }
             val previousCourses = loadArchivedCourses(prefs, semester, source)
             val diffSummary = buildCourseDiffSummary(previousCourses, courses)
             val message = buildSuccessMessage(courses.size, diffSummary)
@@ -483,8 +532,8 @@ class AutoSyncScheduler : BroadcastReceiver() {
             setSyncWritingLock(prefs, true, source)
             try {
                 synchronized(PREFS_WRITE_LOCK) {
+                    if (!isCurrent(context, prefs, target)) return false
                     prefs.edit()
-                        .putString(flutterKey(KEY_LAST_SCHEDULE_JSON, source), rawScheduleJson)
                         .putString(flutterKey(KEY_LAST_FETCH, source), nowIso)
                         .putString(flutterKey(KEY_LAST_STATE, source), "success")
                         .putString(flutterKey(KEY_LAST_SOURCE, source), "background")
@@ -493,7 +542,6 @@ class AutoSyncScheduler : BroadcastReceiver() {
                         .putString(flutterKey(KEY_LAST_STATE_SEMESTER, source), semester)
                         .remove(flutterKey(KEY_LAST_ERROR, source))
                         .commit()
-                }
 
                 persistSemesterSyncRecord(
                     prefs = prefs,
@@ -503,14 +551,19 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     source = source,
                 )
                 persistScheduleArchive(context, semester, rawScheduleJson, courses, source)
+                }
             } finally {
                 setSyncWritingLock(prefs, false, source)
             }
+            if (activeSource(prefs) == source &&
+                activeSemester(prefs, source) == semester &&
+                isCurrent(context, prefs, target)) {
             saveProjectionPayload(context, semester, courses, source)
             ClassReminderScheduler.rebuildFromStoredProjection(context)
             ClassSilenceScheduler.rebuildFromStoredProjection(context)
             TodayScheduleWidgetProvider.refreshAll(context)
             WidgetRefreshScheduler.start(context)
+            }
             notifyBackgroundSyncResult(
                 context = context,
                 title = "自动同步成功",
@@ -573,13 +626,14 @@ class AutoSyncScheduler : BroadcastReceiver() {
             prefs: SharedPreferences,
             cookie: String,
             source: String,
+            target: SyncTarget,
         ) {
-            NativeCredentialStore.saveCookieSnapshot(context, cookie, source)
             synchronized(PREFS_WRITE_LOCK) {
+                if (!isCurrent(context, prefs, target)) return
+                NativeCredentialStore.saveCookieSnapshot(context, cookie, source)
                 prefs.edit()
                     .remove(flutterKey(KEY_COOKIE_SNAPSHOT, source))
                     .remove(flutterKey(KEY_COOKIE_SNAPSHOT_INVALIDATED, source))
-                    .remove(flutterKey(KEY_SYNC_INVALIDATION_FLAG, source))
                     .commit()
             }
         }
@@ -962,13 +1016,14 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     throw IllegalStateException("page=$pageNumber code=$code")
                 }
 
+                val pageRows = extractRows(pageJson)
+                    ?: throw IllegalStateException("page=$pageNumber missing rows")
                 if (mergedRoot == null) {
                     mergedRoot = JSONObject(pageJson.toString())
                 } else {
-                    appendRows(mergedRoot!!, extractRows(pageJson) ?: JSONArray())
+                    appendRows(mergedRoot!!, pageRows)
                 }
 
-                val pageRows = extractRows(pageJson) ?: JSONArray()
                 if (pageNumber == MAX_PAGES && pageRows.length() >= PAGE_SIZE) {
                     throw IllegalStateException("page overflow")
                 }
@@ -1121,6 +1176,9 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 }
 
                 val entry = archive.optJSONObject(semester) ?: JSONObject()
+                if (entry.optString("semesterStart").isBlank()) {
+                    entry.put("semesterStart", ScheduleProjectionSupport.semesterStartForCode(semester))
+                }
                 entry.put("rawScheduleJson", rawScheduleJson)
                 entry.put(
                     "courses",
@@ -1132,10 +1190,6 @@ class AutoSyncScheduler : BroadcastReceiver() {
 
                 prefs.edit()
                     .putString(flutterKey(KEY_SCHEDULE_ARCHIVE, source), archive.toString())
-                    .putString(flutterKey(KEY_ACTIVE_SEMESTER, source), semester)
-                    .putString(flutterKey(KEY_LAST_SEMESTER, source), semester)
-                    .putString(flutterKey(KEY_LEGACY_SEMESTER, source), semester)
-                    .putString(flutterKey(KEY_LAST_SCHEDULE_JSON, source), rawScheduleJson)
                     .commit()
             }
         }
@@ -1172,10 +1226,13 @@ class AutoSyncScheduler : BroadcastReceiver() {
             source: String,
         ) {
             Log.w(TAG, "后台续登检测到错误凭据，停止后续自动同步")
-            NativeCredentialStore.clear(context, source)
-            clearPersistedCookieSnapshot(context, prefs, source)
             synchronized(PREFS_WRITE_LOCK) {
-                prefs.edit().remove(flutterKey(KEY_NEXT_SYNC, source)).commit()
+                prefs.edit()
+                    .putBoolean(flutterKey(KEY_SYNC_INVALIDATION_FLAG, source), true)
+                    .putLong(flutterKey(KEY_AUTH_GENERATION, source), authGeneration(prefs, source) + 1L)
+                    .remove(flutterKey(KEY_NEXT_SYNC, source)).commit()
+                NativeCredentialStore.clear(context, source)
+                clearPersistedCookieSnapshot(context, prefs, source)
             }
             cancel(context, source = source)
             writeState(
@@ -1210,9 +1267,13 @@ class AutoSyncScheduler : BroadcastReceiver() {
             source: String,
         ) {
             val prefs = flutterPrefs(context)
+            val archiveStart = runCatching {
+                JSONObject(prefs.getString(flutterKey(KEY_SCHEDULE_ARCHIVE, source), null).orEmpty())
+                    .optJSONObject(semester)?.optString("semesterStart")
+            }.getOrNull()?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
             val payload = ScheduleProjectionSupport.createPayload(
                 generatedAt = toIsoString(System.currentTimeMillis()),
-                semesterStart = ScheduleProjectionSupport.semesterStartForCode(semester),
+                semesterStart = archiveStart ?: ScheduleProjectionSupport.semesterStartForCode(semester),
                 totalWeeks = DEFAULT_TOTAL_WEEKS,
                 classTimes = ScheduleProjectionSupport.loadClassTimes(
                     prefs.getString(flutterKey(KEY_SCHOOL_TIME_CONFIG, source), null),

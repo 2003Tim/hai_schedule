@@ -21,6 +21,7 @@ class PortalReloginService {
     final resolvedCredentialsService =
         credentialsService ?? AuthCredentialsService.instance;
     final source = await AppStorage.instance.loadActiveScheduleSource();
+    final generation = await AppStorage.instance.loadAuthGeneration(source);
     final credential = await resolvedCredentialsService.load(source: source);
     if (credential == null) {
       throw const LoginExpiredException();
@@ -37,8 +38,15 @@ class PortalReloginService {
       throw const LoginExpiredException();
     }
 
-    return await (performLogin?.call(credential) ??
-        PortalHttpLoginService().loginWithCredential(credential));
+    final cookie =
+        await (performLogin?.call(credential) ??
+            PortalHttpLoginService().loginWithCredential(credential));
+    if (await AppStorage.instance.loadAuthGeneration(source) != generation ||
+        await AppStorage.instance.loadActiveScheduleSource() != source ||
+        await AppStorage.instance.loadSyncInvalidationFlag(source: source)) {
+      throw const LoginExpiredException();
+    }
+    return cookie;
   }
 
   static Future<bool> tryRelogin(

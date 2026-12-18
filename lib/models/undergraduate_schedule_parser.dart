@@ -108,12 +108,29 @@ class UndergraduateScheduleParser {
   static SchoolTimeConfig _parseSchoolTimeConfig(List<_TimeRow> rows) {
     final bySection = <int, ClassTime>{};
     for (final row in rows) {
-      if (row.startTime.isEmpty || row.endTime.isEmpty) continue;
-      for (final section in row.sections) {
+      if (!_hasValidTimes(row) || row.sections.isEmpty) continue;
+      final start = ClassTime(
+        section: 0,
+        startTime: row.startTime,
+        endTime: row.endTime,
+      );
+      final duration = start.endMinutes - start.startMinutes;
+      if (duration < row.sections.length) continue;
+      // The portal provides one inclusive time block for several numbered
+      // sections, not the internal bell times. Keep the original endpoints
+      // and divide the block into non-overlapping slices for editing/saving.
+      String format(int minutes) =>
+          '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
+      for (var i = 0; i < row.sections.length; i++) {
+        final section = row.sections[i];
         bySection[section] = ClassTime(
           section: section,
-          startTime: row.startTime,
-          endTime: row.endTime,
+          startTime: format(
+            start.startMinutes + duration * i ~/ row.sections.length,
+          ),
+          endTime: format(
+            start.startMinutes + duration * (i + 1) ~/ row.sections.length,
+          ),
         );
       }
     }

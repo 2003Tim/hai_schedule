@@ -102,8 +102,11 @@ class AppStorage {
   static String _sourceScopedKey(String key, ScheduleSource source) =>
       source.isGraduate ? key : '${source.value}.$key';
 
-  static String _keyForPrefs(SharedPreferences prefs, String key) =>
-      _sourceScopedKey(key, _readActiveScheduleSource(prefs));
+  static String _keyForPrefs(
+    SharedPreferences prefs,
+    String key, {
+    ScheduleSource? source,
+  }) => _sourceScopedKey(key, source ?? _readActiveScheduleSource(prefs));
 
   static ScheduleSource _readActiveScheduleSource(SharedPreferences prefs) =>
       ScheduleSource.fromValue(prefs.getString(_activeScheduleSourceKey));
@@ -126,7 +129,9 @@ class AppStorage {
   }
 
   Future<void> saveActiveScheduleSource(ScheduleSource source) async {
-    final prefs = await _prefs;
+    final prefs = await _reloadedPrefs();
+    final previous = _readActiveScheduleSource(prefs);
+    if (previous != source) await bumpAuthGeneration(previous);
     await prefs.setString(_activeScheduleSourceKey, source.value);
   }
 
@@ -229,17 +234,17 @@ class AppStorage {
       _semesterCatalogKey,
       source ?? _readActiveScheduleSource(prefs),
     );
-    final rawItems = prefs.getStringList(semesterCatalogKey);
-    if (rawItems != null) {
+    final stored = prefs.get(semesterCatalogKey);
+    if (stored is List<String>) {
       try {
-        return _decodeSemesterCatalogItems(rawItems.map(json.decode));
+        return _decodeSemesterCatalogItems(stored.map(json.decode));
       } catch (_) {
         return const <SemesterOption>[];
       }
     }
 
-    final legacyRaw = prefs.getString(semesterCatalogKey);
-    if (legacyRaw == null || legacyRaw.isEmpty) {
+    final legacyRaw = stored;
+    if (legacyRaw is! String || legacyRaw.isEmpty) {
       return const <SemesterOption>[];
     }
 
@@ -370,6 +375,7 @@ class AppStorage {
     String? rawScheduleJson,
     List<Course>? courses,
     bool makeActive = false,
+    DateTime? semesterStart,
   }) async {
     final prefs = await _reloadedPrefs();
     final archive = await _loadScheduleArchiveMapFromPrefs(prefs);
@@ -388,6 +394,9 @@ class AppStorage {
           courses.map((course) => course.toJson()).toList();
     }
 
+    if (semesterStart != null) {
+      previousMap['semesterStart'] = _semesterDateKey(semesterStart);
+    }
     archive[semesterCode] = previousMap;
 
     await prefs.setString(
@@ -402,6 +411,83 @@ class AppStorage {
         entry: previousMap,
       );
     }
+  }
+
+  static String _semesterDateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  /// Background writes use a fixed source/keyspace and never select a semester.
+  Future<bool> storeBackgroundSchedule({
+    required ScheduleSource source,
+    required String semester,
+    required int authGeneration,
+    required List<Course> courses,
+    required String rawScheduleJson,
+    required DateTime semesterStart,
+    required DateTime fetchedAt,
+    required String syncSource,
+    required String diffSummary,
+    required String message,
+    String? cookie,
+  }) async {
+    if (courses.isEmpty) return false;
+    final prefs = await _reloadedPrefs();
+    String key(String name) => _sourceScopedKey(name, source);
+    bool current() =>
+        _readActiveScheduleSource(prefs) == source &&
+        _readActiveSemesterCode(prefs) == semester &&
+        (prefs.getInt(key(_authGenerationKey)) ?? 0) == authGeneration &&
+        prefs.getBool(key(_syncInvalidationFlagKey)) != true;
+    if (!current()) return false;
+
+    if (cookie != null && cookie.isNotEmpty) {
+      // Do not remove the invalidation flag: a concurrent clear must win.
+      await _cookieSnapshotStore.persist(cookie, source: source);
+    }
+    if (_isAndroid) await prefs.reload();
+    if (!current()) return false;
+    final archive = AppStorageCodec.decodeScheduleArchiveMap(
+      prefs.getString(key(_scheduleArchiveKey)),
+    );
+    final previous = archive[semester];
+    archive[semester] = <String, dynamic>{
+      if (previous is Map<String, dynamic>) ...previous,
+      'rawScheduleJson': rawScheduleJson,
+      'courses': courses.map((course) => course.toJson()).toList(),
+      'semesterStart': _semesterDateKey(semesterStart),
+    };
+    final records = AppStorageCodec.decodeSemesterSyncRecordMap(
+      prefs.getString(key(_semesterSyncRecordsKey)),
+    );
+    records[semester] = SemesterSyncRecord(
+      count: courses.length,
+      lastSyncTime: fetchedAt,
+    );
+    if (!await prefs.setString(
+      key(_scheduleArchiveKey),
+      AppStorageCodec.encodeScheduleArchiveMap(archive),
+    )) {
+      return false;
+    }
+    await prefs.setString(
+      key(_semesterSyncRecordsKey),
+      AppStorageCodec.encodeSemesterSyncRecordMap(records),
+    );
+    await prefs.setString(key(_lastFetchTimeKey), fetchedAt.toIso8601String());
+    await prefs.setString(
+      key(_lastAttemptTimeKey),
+      fetchedAt.toIso8601String(),
+    );
+    await prefs.setString(key(_lastStateKey), 'success');
+    await prefs.setString(key(_lastSourceKey), syncSource);
+    await prefs.setString(key(_lastMessageKey), message);
+    await prefs.setString(key(_lastStateSemesterCodeKey), semester);
+    await prefs.setString(key(_lastDiffSummaryKey), diffSummary);
+    await prefs.remove(key(_lastErrorKey));
+    await prefs.setBool(key(_hasSyncedAtLeastOneSemesterKey), true);
+    return true;
   }
 
   Future<void> deleteSemesterArchive(String semesterCode) async {
@@ -438,7 +524,9 @@ class AppStorage {
 
     final activeSemester = _readActiveSemesterCode(prefs);
     final storedSemester = _readSemesterCode(prefs);
-    final legacySemester = prefs.getString(_legacySemesterKey);
+    final legacySemester = prefs.getString(
+      _keyForPrefs(prefs, _legacySemesterKey),
+    );
     if (activeSemester == semesterCode ||
         storedSemester == semesterCode ||
         legacySemester == semesterCode) {
@@ -499,40 +587,56 @@ class AppStorage {
     );
   }
 
-  Future<SchoolTimeConfig> loadSchoolTimeConfig() async {
-    final prefs = await _prefs;
+  Future<SchoolTimeConfig> loadSchoolTimeConfig({
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
     return AppStorageCodec.decodeSchoolTimeConfig(
-      prefs.getString(_keyForPrefs(prefs, _schoolTimeConfigKey)),
+      prefs.getString(
+        _keyForPrefs(prefs, _schoolTimeConfigKey, source: source),
+      ),
     );
   }
 
-  Future<void> saveSchoolTimeConfig(SchoolTimeConfig config) async {
-    final prefs = await _prefs;
+  Future<void> saveSchoolTimeConfig(
+    SchoolTimeConfig config, {
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
     await prefs.setString(
-      _keyForPrefs(prefs, _schoolTimeConfigKey),
+      _keyForPrefs(prefs, _schoolTimeConfigKey, source: source),
       json.encode(config.toJson()),
     );
   }
 
-  Future<void> clearSchoolTimeConfig() async {
-    final prefs = await _prefs;
-    await prefs.remove(_keyForPrefs(prefs, _schoolTimeConfigKey));
-    await prefs.remove(_keyForPrefs(prefs, _schoolTimeGeneratorSettingsKey));
+  Future<void> clearSchoolTimeConfig({ScheduleSource? source}) async {
+    final prefs = await _reloadedPrefs();
+    await prefs.remove(
+      _keyForPrefs(prefs, _schoolTimeConfigKey, source: source),
+    );
+    await prefs.remove(
+      _keyForPrefs(prefs, _schoolTimeGeneratorSettingsKey, source: source),
+    );
   }
 
-  Future<SchoolTimeGeneratorSettings> loadSchoolTimeGeneratorSettings() async {
-    final prefs = await _prefs;
+  Future<SchoolTimeGeneratorSettings> loadSchoolTimeGeneratorSettings({
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
     return AppStorageCodec.decodeSchoolTimeGeneratorSettings(
-      prefs.getString(_keyForPrefs(prefs, _schoolTimeGeneratorSettingsKey)),
+      prefs.getString(
+        _keyForPrefs(prefs, _schoolTimeGeneratorSettingsKey, source: source),
+      ),
     );
   }
 
   Future<void> saveSchoolTimeGeneratorSettings(
-    SchoolTimeGeneratorSettings settings,
-  ) async {
-    final prefs = await _prefs;
+    SchoolTimeGeneratorSettings settings, {
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
     await prefs.setString(
-      _keyForPrefs(prefs, _schoolTimeGeneratorSettingsKey),
+      _keyForPrefs(prefs, _schoolTimeGeneratorSettingsKey, source: source),
       json.encode(settings.toJson()),
     );
   }
@@ -801,26 +905,46 @@ class AppStorage {
     await prefs.remove(_sourceScopedKey(_syncInvalidationFlagKey, source));
   }
 
-  Future<bool> loadSyncInvalidationFlag() async {
+  static const _authGenerationKey = 'auth_generation';
+
+  Future<int> loadAuthGeneration(ScheduleSource source) async {
     final prefs = await _reloadedPrefs();
-    return prefs.getBool(_keyForPrefs(prefs, _syncInvalidationFlagKey)) ??
+    return prefs.getInt(_sourceScopedKey(_authGenerationKey, source)) ?? 0;
+  }
+
+  Future<void> bumpAuthGeneration(ScheduleSource source) async {
+    final prefs = await _reloadedPrefs();
+    final key = _sourceScopedKey(_authGenerationKey, source);
+    // A monotonic timestamp avoids lost increments if Flutter and the native
+    // receiver invalidate around the same time.
+    final previous = prefs.getInt(key) ?? 0;
+    final now = DateTime.now().microsecondsSinceEpoch;
+    await prefs.setInt(key, now > previous ? now : previous + 1);
+  }
+
+  Future<bool> loadSyncInvalidationFlag({ScheduleSource? source}) async {
+    final prefs = await _reloadedPrefs();
+    return prefs.getBool(
+          _keyForPrefs(prefs, _syncInvalidationFlagKey, source: source),
+        ) ??
         false;
   }
 
-  Future<void> setSyncInvalidationFlag(bool value) async {
-    final prefs = await _prefs;
-    final syncInvalidationFlagKey = _keyForPrefs(
-      prefs,
-      _syncInvalidationFlagKey,
-    );
+  Future<void> setSyncInvalidationFlag(
+    bool value, {
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
+    final key = _keyForPrefs(prefs, _syncInvalidationFlagKey, source: source);
     if (value) {
-      await prefs.setBool(syncInvalidationFlagKey, true);
-      return;
+      await prefs.setBool(key, true);
+    } else {
+      await prefs.remove(key);
     }
-    await prefs.remove(syncInvalidationFlagKey);
   }
 
-  Future<void> clearSyncInvalidationFlag() => setSyncInvalidationFlag(false);
+  Future<void> clearSyncInvalidationFlag({ScheduleSource? source}) =>
+      setSyncInvalidationFlag(false, source: source);
 
   Future<bool> loadSyncWritingLock() async {
     final prefs = await _reloadedPrefs();
@@ -838,8 +962,13 @@ class AppStorage {
   }
 
   Future<String?> loadCookieSnapshot() async {
-    final prefs = await _prefs;
-    return _cookieSnapshotStore.load(source: _readActiveScheduleSource(prefs));
+    final prefs = await _reloadedPrefs();
+    final source = _readActiveScheduleSource(prefs);
+    if (prefs.getBool(_sourceScopedKey(_syncInvalidationFlagKey, source)) ==
+        true) {
+      return null;
+    }
+    return _cookieSnapshotStore.load(source: source);
   }
 
   Future<void> clearCookieSnapshot({bool strict = false}) async {
@@ -922,22 +1051,8 @@ class AppStorage {
   }
 
   Future<SharedPreferences> _reloadedPrefs() async {
-    // #P2: previously this unconditionally called `prefs.reload()` on
-    // Android, which re-parses the entire on-disk XML file (archive,
-    // rawScheduleJson, cookie, etc.) on EVERY read. With ~6+ reads on
-    // the startup path alone, this dominates cold-start time.
-    //
-    // SharedPreferences already maintains an in-memory cache that is
-    // updated by every setX() call (including the writes this class
-    // performs). Within-process reads therefore see the freshest values
-    // without reload().
-    //
-    // Cross-process writes from the native side (e.g. AutoSyncScheduler
-    // setting sync_invalidation_flag from a BroadcastReceiver) are picked
-    // up on the next app launch, or by callers that explicitly call
-    // [SharedPreferences.reload] (see [saveSemesterSyncRecord] and the
-    // reminder record flow which already do this).
     final prefs = await _prefs;
+    if (_isAndroid) await prefs.reload();
     return prefs;
   }
 
