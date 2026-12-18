@@ -1,4 +1,4 @@
-name: Android hardening validation (JDK 21)
+name: Android and Windows hardening review
 on:
   push:
     branches: ['ci/platform-hardening-20261218']
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 47a3bb5f53be58822535519f1cef63400b1f4258
+          ref: eca31399096bcf235ae1075ed40e450a61d0e9cf
           persist-credentials: false
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
@@ -21,7 +21,7 @@ jobs:
           cache: true
       - name: Verify tested source and prepare Android SDK
         run: |
-          test "$(git rev-parse HEAD)" = "47a3bb5f53be58822535519f1cef63400b1f4258"
+          test "$(git rev-parse HEAD)" = "eca31399096bcf235ae1075ed40e450a61d0e9cf"
           echo "JAVA_HOME=${JAVA_HOME_21_X64:?}" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
@@ -43,3 +43,38 @@ jobs:
               counts = {key: sum(int(s.get(key, 0)) for s in suites) for key in ("tests", "failures", "errors", "skipped")}
               print("App JVM test totals:", counts)
           PY
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: eca31399096bcf235ae1075ed40e450a61d0e9cf
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          channel: stable
+          flutter-version: '3.41.9'
+          cache: true
+      - name: Verify tested source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne "eca31399096bcf235ae1075ed40e450a61d0e9cf") { throw 'Unexpected checkout' }
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release --no-pub
+      - name: Start the Windows release executable
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "build/windows/x64/runner/Release/hai_schedule.exe"
+          $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+          try {
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              Start-Sleep -Seconds 1
+              $proc.Refresh()
+              if ($proc.HasExited) { throw "App exited with code $($proc.ExitCode)" }
+              if ($proc.MainWindowHandle -ne 0) { break }
+            }
+            if ($proc.MainWindowHandle -eq 0) { throw 'No app window appeared' }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+          }
