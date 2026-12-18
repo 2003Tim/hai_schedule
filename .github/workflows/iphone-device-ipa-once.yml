@@ -1,0 +1,51 @@
+name: One-off iPhone device IPA
+on:
+  push:
+    branches: ['ci/iphone-device-ipa-20261218']
+    paths: ['.github/workflows/iphone-device-ipa-once.yml']
+permissions:
+  contents: read
+jobs:
+  device-ipa:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 29302ee6dc4413324e08dac02daaeb9ffb037589
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          channel: stable
+          flutter-version: '3.41.9'
+          cache: true
+      - name: Build unsigned iPhoneOS app
+        run: |
+          test "$(git rev-parse HEAD)" = "29302ee6dc4413324e08dac02daaeb9ffb037589"
+          xcodebuild -version
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign --no-pub
+      - name: Verify and package device build
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build/ios/iphoneos/Runner.app
+          test -f "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo -verify_arch arm64 "$app/$executable"
+          xcrun vtool -show-build "$app/$executable" | grep -E 'platform +IOS *$'
+          test ! -e "$app/embedded.mobileprovision"
+          mkdir -p ipa-stage/Payload ipa-output
+          ditto "$app" ipa-stage/Payload/Runner.app
+          ipa=HaiSchedule-iPhone-29302ee-unsigned.ipa
+          /usr/bin/ditto -c -k --keepParent ipa-stage/Payload "ipa-output/$ipa"
+          /usr/bin/unzip -tq "ipa-output/$ipa"
+          (cd ipa-output && shasum -a 256 "$ipa" | tee "$ipa.sha256" && shasum -a 256 -c "$ipa.sha256")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: HaiSchedule-iPhone-29302ee-unsigned
+          path: ipa-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
