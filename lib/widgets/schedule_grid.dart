@@ -4,6 +4,7 @@ import 'package:hai_schedule/models/course.dart';
 import 'package:hai_schedule/models/schedule_override.dart';
 import 'package:hai_schedule/models/school_time.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/widgets/course_card.dart';
 import 'package:hai_schedule/widgets/schedule_day_strip.dart';
 import 'package:hai_schedule/widgets/schedule_slot_dialogs.dart';
@@ -346,6 +347,9 @@ class ScheduleGrid extends StatelessWidget {
     required int section,
     required ClassTime classTime,
   }) async {
+    final config = provider.timeConfig;
+    final source = await AppStorage.instance.loadActiveScheduleSource();
+    if (!context.mounted || !identical(provider.timeConfig, config)) return;
     final start = await _pickTime(
       context,
       initial: classTime.startTime,
@@ -372,11 +376,11 @@ class ScheduleGrid extends StatelessWidget {
     }
 
     final updated =
-        provider.timeConfig.classTimes.map((item) => item.copyWith()).toList();
-    updated[section - 1] = updated[section - 1].copyWith(
-      startTime: start,
-      endTime: end,
-    );
+        config.classTimes.map((item) {
+          return item.section == section
+              ? item.copyWith(startTime: start, endTime: end)
+              : item;
+        }).toList();
 
     if (!_validateClassTimes(updated)) {
       if (!context.mounted) return;
@@ -387,7 +391,8 @@ class ScheduleGrid extends StatelessWidget {
     }
 
     await provider.updateTimeConfig(
-      provider.timeConfig.copyWith(classTimes: updated),
+      config.copyWith(classTimes: updated),
+      source: source,
     );
     if (!context.mounted) return;
     ScaffoldMessenger.of(

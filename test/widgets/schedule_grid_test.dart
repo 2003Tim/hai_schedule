@@ -93,6 +93,15 @@ void main() {
         activeWeeks: const [1],
       ),
     ], semesterCode: '20252');
+    expect(
+      provider.getDisplaySlotsForDay(1, 1).map((entry) => entry.slot.courseId),
+      ['noon', 'pm'],
+    );
+    final unordered = provider.timeConfig.copyWith(
+      classTimes: provider.timeConfig.chronologicalClassTimes,
+    );
+    expect(unordered.getClassTime(5)?.startTime, '14:30');
+    expect(unordered.getClassTime(12)?.startTime, '11:35');
     await _pumpScheduleGrid(tester, provider: provider, week: 1);
     final noon = find.byKey(const ValueKey('schedule-card-1-noon-14-15'));
     final afternoon = find.byKey(const ValueKey('schedule-card-1-pm-5-6'));

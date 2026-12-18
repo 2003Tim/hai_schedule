@@ -8,6 +8,7 @@ import 'package:hai_schedule/models/schedule_parser.dart';
 import 'package:hai_schedule/models/semester_option.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/utils/app_storage_schema.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,90 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     AppStorage.instance.resetForTesting();
+  });
+
+  test(
+    'first semester record write preserves attributed legacy sync',
+    () async {
+      const oldSemester = '20252';
+      const newSemester = '20261';
+      final oldTime = DateTime.utc(2026, 3, 2);
+      final newTime = DateTime.utc(2026, 9, 1);
+      final storage = AppStorage.instance;
+      await storage.saveSemesterArchive(
+        semesterCode: oldSemester,
+        courses: [
+          _course(id: 'math', code: 'MATH', name: '数学', semester: oldSemester),
+        ],
+        makeActive: true,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        AppStorageSchema.lastStateSemesterCodeKey,
+        oldSemester,
+      );
+      await prefs.setString(AppStorageSchema.lastStateKey, 'success');
+      await prefs.setString(
+        AppStorageSchema.lastFetchTimeKey,
+        oldTime.toIso8601String(),
+      );
+      await storage.saveSemesterArchive(
+        semesterCode: newSemester,
+        courses: [],
+        makeActive: true,
+      );
+
+      expect(await storage.loadSemesterSyncRecord(newSemester), isNull);
+      expect(
+        (await storage.loadSemesterSyncRecord(
+          oldSemester,
+        ))?.lastSyncTime.toUtc(),
+        oldTime,
+      );
+      expect(
+        prefs.containsKey(AppStorageSchema.semesterSyncRecordsKey),
+        isFalse,
+      );
+
+      await storage.saveSemesterSyncRecord(
+        semesterCode: newSemester,
+        count: 0,
+        lastSyncTime: newTime,
+      );
+      final oldRecord = await storage.loadSemesterSyncRecord(oldSemester);
+      final newRecord = await storage.loadSemesterSyncRecord(newSemester);
+      expect(oldRecord?.count, 1);
+      expect(oldRecord?.lastSyncTime.toUtc(), oldTime);
+      expect(newRecord?.count, 0);
+      expect(newRecord?.lastSyncTime.toUtc(), newTime);
+      expect(
+        prefs.getString(AppStorageSchema.lastStateSemesterCodeKey),
+        oldSemester,
+      );
+    },
+  );
+
+  test('confirmed-empty flag follows the active semester and reload', () async {
+    final provider = ScheduleProvider();
+    await provider.ready;
+    await provider.createSemester('20252');
+    expect(provider.activeSemesterConfirmedEmpty, isFalse);
+
+    final storage = AppStorage.instance;
+    await storage.saveSemesterSyncRecord(
+      semesterCode: '20252',
+      count: 0,
+      lastSyncTime: DateTime.utc(2026, 3, 2),
+    );
+    provider.notifyActiveSemesterSyncRecorded('20252', 0);
+    expect(provider.activeSemesterConfirmedEmpty, isTrue);
+
+    await provider.createSemester('20261');
+    expect(provider.activeSemesterConfirmedEmpty, isFalse);
+    provider.notifyActiveSemesterSyncRecorded('20252', 0);
+    expect(provider.activeSemesterConfirmedEmpty, isFalse);
+    await provider.switchSemester('20252');
+    expect(provider.activeSemesterConfirmedEmpty, isTrue);
   });
 
   test(

@@ -192,9 +192,9 @@ class AppStorage {
     }
   }
 
-  Future<String?> loadActiveSemesterCode() async {
+  Future<String?> loadActiveSemesterCode({ScheduleSource? source}) async {
     final prefs = await _reloadedPrefs();
-    return _readActiveSemesterCode(prefs);
+    return _readActiveSemesterCode(prefs, source: source);
   }
 
   Future<void> saveActiveSemesterCode(String semester) async {
@@ -334,10 +334,11 @@ class AppStorage {
   }
 
   Future<SemesterSyncRecord?> loadSemesterSyncRecord(
-    String semesterCode,
-  ) async {
+    String semesterCode, {
+    ScheduleSource? source,
+  }) async {
     final prefs = await _reloadedPrefs();
-    return _readSemesterSyncRecord(prefs, semesterCode);
+    return _readSemesterSyncRecord(prefs, semesterCode, source: source);
   }
 
   Future<void> saveSemesterSyncRecord({
@@ -350,6 +351,15 @@ class AppStorage {
     final records = AppStorageCodec.decodeSemesterSyncRecordMap(
       prefs.getString(semesterSyncRecordsKey),
     );
+    if (records.isEmpty) {
+      final legacySemester =
+          prefs.getString(_keyForPrefs(prefs, _lastStateSemesterCodeKey)) ??
+          _readActiveSemesterCode(prefs);
+      if (legacySemester != null && legacySemester != semesterCode) {
+        final legacyRecord = _readSemesterSyncRecord(prefs, legacySemester);
+        if (legacyRecord != null) records[legacySemester] = legacyRecord;
+      }
+    }
     records[semesterCode] = SemesterSyncRecord(
       count: count,
       lastSyncTime: lastSyncTime,
@@ -361,11 +371,12 @@ class AppStorage {
   }
 
   Future<StoredSemesterSchedule?> loadSemesterArchive(
-    String semesterCode,
-  ) async {
+    String semesterCode, {
+    ScheduleSource? source,
+  }) async {
     final prefs = await _reloadedPrefs();
     return AppStorageCodec.readSemesterArchive(
-      await _loadScheduleArchiveMapFromPrefs(prefs),
+      await _loadScheduleArchiveMapFromPrefs(prefs, source: source),
       semesterCode,
     );
   }
@@ -660,17 +671,23 @@ class AppStorage {
 
   Future<StoredAutoSyncRecord> loadAutoSyncRecord({
     String? semesterCode,
+    ScheduleSource? source,
   }) async {
     final prefs = await _reloadedPrefs();
     final lastStateSemesterCodeKey = _keyForPrefs(
       prefs,
       _lastStateSemesterCodeKey,
+      source: source,
     );
     final resolvedSemester =
         semesterCode?.trim().isNotEmpty == true
             ? semesterCode!.trim()
-            : _readActiveSemesterCode(prefs);
-    final semesterSyncRecord = _readSemesterSyncRecord(prefs, resolvedSemester);
+            : _readActiveSemesterCode(prefs, source: source);
+    final semesterSyncRecord = _readSemesterSyncRecord(
+      prefs,
+      resolvedSemester,
+      source: source,
+    );
     final stateSemesterCode = prefs.getString(lastStateSemesterCodeKey);
     final stateMatchesActive =
         resolvedSemester != null &&
@@ -678,49 +695,63 @@ class AppStorage {
         stateSemesterCode == resolvedSemester;
 
     return StoredAutoSyncRecord(
-      frequency: prefs.getString(_keyForPrefs(prefs, _frequencyKey)) ?? 'daily',
+      frequency:
+          prefs.getString(_keyForPrefs(prefs, _frequencyKey, source: source)) ??
+          'daily',
       customIntervalMinutes: prefs.getInt(
-        _keyForPrefs(prefs, _customIntervalMinutesKey),
+        _keyForPrefs(prefs, _customIntervalMinutesKey, source: source),
       ),
       lastFetchTime: semesterSyncRecord?.lastSyncTime,
       lastAttemptTime:
           stateMatchesActive
               ? AppStorageCodec.readTime(
-                prefs.getString(_keyForPrefs(prefs, _lastAttemptTimeKey)),
+                prefs.getString(
+                  _keyForPrefs(prefs, _lastAttemptTimeKey, source: source),
+                ),
               )
               : null,
       nextSyncTime: AppStorageCodec.readTime(
-        prefs.getString(_keyForPrefs(prefs, _nextSyncTimeKey)),
+        prefs.getString(_keyForPrefs(prefs, _nextSyncTimeKey, source: source)),
       ),
       state:
           stateMatchesActive
-              ? prefs.getString(_keyForPrefs(prefs, _lastStateKey))
+              ? prefs.getString(
+                _keyForPrefs(prefs, _lastStateKey, source: source),
+              )
               : semesterSyncRecord != null
               ? 'success'
               : 'idle',
       message:
           stateMatchesActive
-              ? prefs.getString(_keyForPrefs(prefs, _lastMessageKey))
+              ? prefs.getString(
+                _keyForPrefs(prefs, _lastMessageKey, source: source),
+              )
               : semesterSyncRecord != null
               ? '当前学期已同步 ${semesterSyncRecord.count} 门课程'
               : '当前学期未同步',
       lastError:
           stateMatchesActive
-              ? prefs.getString(_keyForPrefs(prefs, _lastErrorKey))
+              ? prefs.getString(
+                _keyForPrefs(prefs, _lastErrorKey, source: source),
+              )
               : null,
       lastSource:
           stateMatchesActive
-              ? prefs.getString(_keyForPrefs(prefs, _lastSourceKey))
+              ? prefs.getString(
+                _keyForPrefs(prefs, _lastSourceKey, source: source),
+              )
               : null,
       lastDiffSummary:
           stateMatchesActive
-              ? prefs.getString(_keyForPrefs(prefs, _lastDiffSummaryKey))
+              ? prefs.getString(
+                _keyForPrefs(prefs, _lastDiffSummaryKey, source: source),
+              )
               : null,
       semesterCode: resolvedSemester,
       stateSemesterCode: stateSemesterCode,
-      cookieSnapshot: await loadCookieSnapshot(),
+      cookieSnapshot: await loadCookieSnapshot(source: source),
       rawScheduleJson: prefs.getString(
-        _keyForPrefs(prefs, _lastScheduleJsonKey),
+        _keyForPrefs(prefs, _lastScheduleJsonKey, source: source),
       ),
       semesterSyncRecord: semesterSyncRecord,
     );
@@ -743,26 +774,51 @@ class AppStorage {
     }
   }
 
-  Future<void> applyAutoSyncStatusPatch(AutoSyncStatusPatch patch) async {
+  Future<void> applyAutoSyncStatusPatch(
+    AutoSyncStatusPatch patch, {
+    ScheduleSource? source,
+  }) async {
     if (!patch.hasAnyChange) return;
-    final prefs = await _prefs;
-    final lastStateKey = _keyForPrefs(prefs, _lastStateKey);
-    final lastMessageKey = _keyForPrefs(prefs, _lastMessageKey);
-    final lastSourceKey = _keyForPrefs(prefs, _lastSourceKey);
-    final lastDiffSummaryKey = _keyForPrefs(prefs, _lastDiffSummaryKey);
-    final lastErrorKey = _keyForPrefs(prefs, _lastErrorKey);
-    final lastFetchTimeKey = _keyForPrefs(prefs, _lastFetchTimeKey);
-    final lastAttemptTimeKey = _keyForPrefs(prefs, _lastAttemptTimeKey);
+    final prefs = await _reloadedPrefs();
+    source ??= _readActiveScheduleSource(prefs);
+    final lastStateKey = _keyForPrefs(prefs, _lastStateKey, source: source);
+    final lastMessageKey = _keyForPrefs(prefs, _lastMessageKey, source: source);
+    final lastSourceKey = _keyForPrefs(prefs, _lastSourceKey, source: source);
+    final lastDiffSummaryKey = _keyForPrefs(
+      prefs,
+      _lastDiffSummaryKey,
+      source: source,
+    );
+    final lastErrorKey = _keyForPrefs(prefs, _lastErrorKey, source: source);
+    final lastFetchTimeKey = _keyForPrefs(
+      prefs,
+      _lastFetchTimeKey,
+      source: source,
+    );
+    final lastAttemptTimeKey = _keyForPrefs(
+      prefs,
+      _lastAttemptTimeKey,
+      source: source,
+    );
     final lastStateSemesterCodeKey = _keyForPrefs(
       prefs,
       _lastStateSemesterCodeKey,
+      source: source,
     );
-    final nextSyncTimeKey = _keyForPrefs(prefs, _nextSyncTimeKey);
-    final cookieSnapshotKey = _keyForPrefs(prefs, _cookieSnapshotKey);
+    final nextSyncTimeKey = _keyForPrefs(
+      prefs,
+      _nextSyncTimeKey,
+      source: source,
+    );
+    final cookieSnapshotKey = _keyForPrefs(
+      prefs,
+      _cookieSnapshotKey,
+      source: source,
+    );
     final resolvedSemester =
         patch.semesterCode?.trim().isNotEmpty == true
             ? patch.semesterCode!.trim()
-            : _readActiveSemesterCode(prefs);
+            : _readActiveSemesterCode(prefs, source: source);
 
     await _writeOptionalString(prefs, lastStateKey, patch.state);
     await _writeOptionalString(prefs, lastMessageKey, patch.message);
@@ -788,9 +844,9 @@ class AppStorage {
       );
     }
 
-    if (resolvedSemester != null && resolvedSemester.isNotEmpty) {
-      await prefs.setString(lastStateSemesterCodeKey, resolvedSemester);
-    } else if (patch.state != null ||
+    final changesSemesterStatus =
+        patch.semesterCode != null ||
+        patch.state != null ||
         patch.message != null ||
         patch.source != null ||
         patch.diffSummary != null ||
@@ -798,8 +854,13 @@ class AppStorage {
         patch.clearError ||
         patch.clearDiffSummary ||
         patch.lastFetchTime != null ||
-        patch.lastAttemptTime != null) {
-      await prefs.remove(lastStateSemesterCodeKey);
+        patch.lastAttemptTime != null;
+    if (changesSemesterStatus) {
+      if (resolvedSemester != null && resolvedSemester.isNotEmpty) {
+        await prefs.setString(lastStateSemesterCodeKey, resolvedSemester);
+      } else {
+        await prefs.remove(lastStateSemesterCodeKey);
+      }
     }
 
     if (patch.lastAttemptTime != null) {
@@ -822,10 +883,29 @@ class AppStorage {
       // active source only when the patch did not specify one.
       await _persistCookieSnapshot(
         patch.cookieSnapshot!,
-        overrideSource: patch.cookieSource,
+        overrideSource: patch.cookieSource ?? source,
       );
       await prefs.remove(cookieSnapshotKey);
     }
+  }
+
+  // Only an attempt that still owns the syncing marker can retire it. Do not
+  // touch the source's next alarm or overwrite a newer sync/credential result.
+  Future<void> discardStaleAutoSyncAttempt({
+    required ScheduleSource source,
+    required String semester,
+    required DateTime startedAt,
+  }) async {
+    final prefs = await _reloadedPrefs();
+    String key(String name) => _sourceScopedKey(name, source);
+    if (prefs.getString(key(_lastStateKey)) != 'syncing' ||
+        prefs.getString(key(_lastStateSemesterCodeKey)) != semester ||
+        prefs.getString(key(_lastAttemptTimeKey)) !=
+            startedAt.toIso8601String()) {
+      return;
+    }
+    await prefs.setString(key(_lastStateKey), 'idle');
+    await prefs.setString(key(_lastMessageKey), '同步条件已变化，已丢弃旧结果');
   }
 
   /// Backwards-compatible wrapper retained for legacy callers and tests that
@@ -897,12 +977,14 @@ class AppStorage {
     );
   }
 
-  Future<void> saveCookieSnapshot(String cookie) async {
-    final prefs = await _prefs;
-    final source = _readActiveScheduleSource(prefs);
+  Future<void> saveCookieSnapshot(
+    String cookie, {
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
+    source ??= _readActiveScheduleSource(prefs);
     await _cookieSnapshotStore.persist(cookie, source: source);
     await prefs.remove(_sourceScopedKey(_cookieSnapshotKey, source));
-    await prefs.remove(_sourceScopedKey(_syncInvalidationFlagKey, source));
   }
 
   static const _authGenerationKey = 'auth_generation';
@@ -961,9 +1043,9 @@ class AppStorage {
     await prefs.remove(syncWritingLockKey);
   }
 
-  Future<String?> loadCookieSnapshot() async {
+  Future<String?> loadCookieSnapshot({ScheduleSource? source}) async {
     final prefs = await _reloadedPrefs();
-    final source = _readActiveScheduleSource(prefs);
+    source ??= _readActiveScheduleSource(prefs);
     if (prefs.getBool(_sourceScopedKey(_syncInvalidationFlagKey, source)) ==
         true) {
       return null;
@@ -971,11 +1053,14 @@ class AppStorage {
     return _cookieSnapshotStore.load(source: source);
   }
 
-  Future<void> clearCookieSnapshot({bool strict = false}) async {
-    final prefs = await _prefs;
+  Future<void> clearCookieSnapshot({
+    bool strict = false,
+    ScheduleSource? source,
+  }) async {
+    final prefs = await _reloadedPrefs();
     await _cookieSnapshotStore.clear(
       strict: strict,
-      source: _readActiveScheduleSource(prefs),
+      source: source ?? _readActiveScheduleSource(prefs),
     );
   }
 
@@ -1056,14 +1141,21 @@ class AppStorage {
     return prefs;
   }
 
-  String? _readSemesterCode(SharedPreferences prefs) {
-    return prefs.getString(_keyForPrefs(prefs, _semesterKey)) ??
-        prefs.getString(_keyForPrefs(prefs, _legacySemesterKey));
+  String? _readSemesterCode(SharedPreferences prefs, {ScheduleSource? source}) {
+    return prefs.getString(_keyForPrefs(prefs, _semesterKey, source: source)) ??
+        prefs.getString(
+          _keyForPrefs(prefs, _legacySemesterKey, source: source),
+        );
   }
 
-  String? _readActiveSemesterCode(SharedPreferences prefs) {
-    return prefs.getString(_keyForPrefs(prefs, _activeSemesterKey)) ??
-        _readSemesterCode(prefs);
+  String? _readActiveSemesterCode(
+    SharedPreferences prefs, {
+    ScheduleSource? source,
+  }) {
+    return prefs.getString(
+          _keyForPrefs(prefs, _activeSemesterKey, source: source),
+        ) ??
+        _readSemesterCode(prefs, source: source);
   }
 
   Future<void> _applyActiveSemesterSnapshot(
@@ -1105,38 +1197,43 @@ class AppStorage {
   }
 
   Future<Map<String, dynamic>> _loadScheduleArchiveMapFromPrefs(
-    SharedPreferences prefs,
-  ) async {
+    SharedPreferences prefs, {
+    ScheduleSource? source,
+  }) async {
     return AppStorageCodec.decodeScheduleArchiveMap(
-      prefs.getString(_keyForPrefs(prefs, _scheduleArchiveKey)),
+      prefs.getString(_keyForPrefs(prefs, _scheduleArchiveKey, source: source)),
     );
   }
 
   SemesterSyncRecord? _readSemesterSyncRecord(
     SharedPreferences prefs,
-    String? semesterCode,
-  ) {
+    String? semesterCode, {
+    ScheduleSource? source,
+  }) {
     if (semesterCode == null || semesterCode.trim().isEmpty) return null;
     final records = AppStorageCodec.decodeSemesterSyncRecordMap(
-      prefs.getString(_keyForPrefs(prefs, _semesterSyncRecordsKey)),
+      prefs.getString(
+        _keyForPrefs(prefs, _semesterSyncRecordsKey, source: source),
+      ),
     );
     if (records.isNotEmpty) return records[semesterCode];
 
     // Legacy metadata has a single timestamp. Never assign it to another
     // archive or persist anything on a read path.
     final attributedSemester = prefs.getString(
-      _keyForPrefs(prefs, _lastStateSemesterCodeKey),
+      _keyForPrefs(prefs, _lastStateSemesterCodeKey, source: source),
     );
     final archive = AppStorageCodec.decodeScheduleArchiveMap(
-      prefs.getString(_keyForPrefs(prefs, _scheduleArchiveKey)),
+      prefs.getString(_keyForPrefs(prefs, _scheduleArchiveKey, source: source)),
     );
     if (attributedSemester != null) {
       if (attributedSemester != semesterCode ||
-          prefs.getString(_keyForPrefs(prefs, _lastStateKey)) != 'success') {
+          prefs.getString(_keyForPrefs(prefs, _lastStateKey, source: source)) !=
+              'success') {
         return null;
       }
     } else if (archive.isNotEmpty ||
-        _readActiveSemesterCode(prefs) != semesterCode) {
+        _readActiveSemesterCode(prefs, source: source) != semesterCode) {
       return null;
     }
     final storedSemester = AppStorageCodec.readSemesterArchive(
@@ -1145,14 +1242,16 @@ class AppStorage {
     );
     final count =
         storedSemester?.courses.length ??
-        (_readActiveSemesterCode(prefs) == semesterCode
+        (_readActiveSemesterCode(prefs, source: source) == semesterCode
             ? AppStorageCodec.decodeGlobalCourseMirror(
-              prefs.getStringList(_keyForPrefs(prefs, _coursesKey)),
+              prefs.getStringList(
+                _keyForPrefs(prefs, _coursesKey, source: source),
+              ),
             ).length
             : 0);
     if (count == 0) return null;
     final timestamp = AppStorageCodec.readTime(
-      prefs.getString(_keyForPrefs(prefs, _lastFetchTimeKey)),
+      prefs.getString(_keyForPrefs(prefs, _lastFetchTimeKey, source: source)),
     );
     return timestamp == null
         ? null
@@ -1195,6 +1294,5 @@ class AppStorage {
     final prefs = await _prefs;
     final source = overrideSource ?? _readActiveScheduleSource(prefs);
     await _cookieSnapshotStore.persist(cookie, source: source);
-    await prefs.remove(_sourceScopedKey(_syncInvalidationFlagKey, source));
   }
 }

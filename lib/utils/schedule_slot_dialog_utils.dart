@@ -55,15 +55,24 @@ ScheduleOverride buildCancelScheduleOverride({
     startSection: slot.startSection,
     endSection: slot.endSection,
     type: ScheduleOverrideType.cancel,
-    targetCourseId: slot.courseId,
+    targetCourseId: sourceOverride?.targetCourseId ?? slot.courseId,
     courseName: slot.courseName,
     teacher: displaySlot.teacher,
     location: slot.location,
-    sourceCourseName: slot.courseName,
-    sourceTeacher: displaySlot.teacher,
-    sourceLocation: slot.location,
-    sourceStartSection: slot.startSection,
-    sourceEndSection: slot.endSection,
+    sourceCourseName:
+        sourceOverride?.sourceCourseName.isNotEmpty == true
+            ? sourceOverride!.sourceCourseName
+            : slot.courseName,
+    sourceTeacher:
+        sourceOverride?.sourceTeacher.isNotEmpty == true
+            ? sourceOverride!.sourceTeacher
+            : displaySlot.teacher,
+    sourceLocation:
+        sourceOverride?.sourceLocation.isNotEmpty == true
+            ? sourceOverride!.sourceLocation
+            : slot.location,
+    sourceStartSection: sourceOverride?.sourceStartSection ?? slot.startSection,
+    sourceEndSection: sourceOverride?.sourceEndSection ?? slot.endSection,
   );
 }
 

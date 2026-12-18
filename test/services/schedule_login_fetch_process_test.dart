@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hai_schedule/models/semester_option.dart';
 import 'package:hai_schedule/models/schedule_source.dart';
+import 'package:hai_schedule/models/undergraduate_schedule_parser.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/schedule_login_fetch_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
@@ -112,6 +113,59 @@ void main() {
       );
       expect(provider.timeConfig.name, priorName);
       expect(provider.availableSemesterCodes, contains('20252'));
+    },
+  );
+
+  testWidgets(
+    'imports courses without class times and preserves source-specific config',
+    (tester) async {
+      final storage = AppStorage.instance;
+      final provider = ScheduleProvider();
+      await provider.ready;
+      final graduateName = provider.timeConfig.name;
+      final undergraduateConfig =
+          UndergraduateScheduleParser.parseHtml(
+            _undergraduateHtml,
+          ).schoolTimeConfig;
+      await provider.updateTimeConfig(
+        undergraduateConfig,
+        source: ScheduleSource.undergraduate,
+      );
+      expect(provider.timeConfig.name, graduateName);
+      expect((await storage.loadSchoolTimeConfig()).name, graduateName);
+      await storage.saveActiveScheduleSource(ScheduleSource.undergraduate);
+      expect((await storage.loadSchoolTimeConfig()).name, '海南大学本科');
+      await provider.reloadFromStorage();
+
+      late BuildContext capturedContext;
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: provider,
+          child: Builder(
+            builder: (context) {
+              capturedContext = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final htmlWithoutTimes = _undergraduateHtml.replaceAll(
+        RegExp(r'\d{2}:\d{2}-\d{2}:\d{2}'),
+        '',
+      );
+      final service = ScheduleLoginFetchService(
+        source: ScheduleSource.undergraduate,
+      );
+      await service.processScheduleJson(
+        context: capturedContext,
+        jsonStr: htmlWithoutTimes,
+        semester: '20242',
+      );
+
+      expect(provider.courses.single.name, '形势与政策8');
+      expect(provider.timeConfig.name, '海南大学本科');
+      expect(provider.timeConfig.getClassTime(12)?.startTime, '11:35');
+      expect((await storage.loadSchoolTimeConfig()).name, '海南大学本科');
     },
   );
 

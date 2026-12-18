@@ -45,6 +45,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
         private const val keyPreviousRingerMode = "previous_ringer_mode"
         private const val keyActiveUntilMillis = "active_until_millis"
         private const val keyHasSnapshot = "has_snapshot"
+        private const val keyPolicyAccessLost = "policy_access_lost"
 
         private const val flutterEnabledKey = "flutter.class_silence_enabled"
         private const val flutterLastBuildTimeKey = "flutter.class_silence_last_build_time"
@@ -93,12 +94,18 @@ class ClassSilenceScheduler : BroadcastReceiver() {
         }
 
         fun configure(context: Context, events: List<Map<String, Any?>>) {
-            cancel(context, clearBuildState = false)
+            cancelStoredAlarms(context)
             val prefs = prefs(context)
+            val hasAccess = hasPolicyAccess(context)
+            if (!hasAccess) {
+                markPolicyAccessLost(context)
+            } else {
+                discardStaleSnapshot(context)
+            }
             val jsonEvents = JSONArray()
             val now = System.currentTimeMillis()
 
-            var activeSessionFound = false
+            var activeEndAtMillis = 0L
             var scheduledCount = 0
             var horizonEndMillis = 0L
 
@@ -122,8 +129,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                 horizonEndMillis = maxOf(horizonEndMillis, endAtMillis)
 
                 if (startAtMillis <= now) {
-                    activeSessionFound = true
-                    enterClassSilence(context, endAtMillis)
+                    activeEndAtMillis = maxOf(activeEndAtMillis, endAtMillis)
                     scheduleEnd(context, id, endAtMillis)
                 } else {
                     scheduleStart(context, id, startAtMillis, endAtMillis)
@@ -132,8 +138,12 @@ class ClassSilenceScheduler : BroadcastReceiver() {
             }
 
             prefs.edit().putString(keyEventsJson, jsonEvents.toString()).apply()
-            if (!activeSessionFound) {
+            if (activeEndAtMillis == 0L) {
                 restoreNow(context)
+            } else if (hasAccess) {
+                // An old event may have been removed or shortened. Keep the
+                // original ringer snapshot but use the new schedule's end.
+                enterClassSilence(context, activeEndAtMillis, replaceActiveUntil = true)
             }
             writeBuildState(
                 context = context,
@@ -148,6 +158,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
         ) {
             val flutterPrefs = flutterPrefs(context)
             if (!flutterPrefs.getBoolean(flutterEnabledKey, false)) {
+                if (!hasPolicyAccess(context)) clearSnapshot(context)
                 cancel(context)
                 return
             }
@@ -194,7 +205,7 @@ class ClassSilenceScheduler : BroadcastReceiver() {
             }
         }
 
-        fun cancel(context: Context, clearBuildState: Boolean = true) {
+        private fun cancelStoredAlarms(context: Context) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val stored = loadStoredEvents(context)
             stored.forEach { event ->
@@ -202,6 +213,10 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                 alarmManager.cancel(createEndIntent(context, event.id, event.endAtMillis))
             }
 
+        }
+
+        fun cancel(context: Context, clearBuildState: Boolean = true) {
+            cancelStoredAlarms(context)
             restoreNow(context)
             prefs(context).edit().remove(keyEventsJson).apply()
 
@@ -224,22 +239,62 @@ class ClassSilenceScheduler : BroadcastReceiver() {
             scheduleEnd(context, eventId, endAtMillis)
         }
 
-        fun restoreNow(context: Context) {
-            if (!hasPolicyAccess(context)) return
-            try {
-                restoreImmediatelyIfNeeded(context)
-            } catch (_: SecurityException) {
-                return
-            }
+        internal fun shouldDiscardSnapshotAfterPolicyLoss(
+            activeUntilMillis: Long,
+            nowMillis: Long,
+            enabled: Boolean,
+        ): Boolean = !enabled || activeUntilMillis <= nowMillis
+
+        private fun discardStaleSnapshot(context: Context) {
+            val prefs = prefs(context)
+            if (prefs.getBoolean(keyPolicyAccessLost, false) &&
+                shouldDiscardSnapshotAfterPolicyLoss(
+                    prefs.getLong(keyActiveUntilMillis, 0L),
+                    System.currentTimeMillis(),
+                    flutterPrefs(context).getBoolean(flutterEnabledKey, false),
+                )
+            ) clearSnapshot(context)
+        }
+
+        private fun markPolicyAccessLost(context: Context) {
+            prefs(context).edit().putBoolean(keyPolicyAccessLost, true).apply()
+            discardStaleSnapshot(context)
+        }
+
+        private fun clearSnapshot(context: Context) {
             prefs(context).edit()
                 .remove(keyPreviousRingerMode)
                 .remove(keyActiveUntilMillis)
                 .remove(keyHasSnapshot)
+                .remove(keyPolicyAccessLost)
                 .apply()
         }
 
-        private fun enterClassSilence(context: Context, endAtMillis: Long) {
-            if (!hasPolicyAccess(context)) return
+        fun restoreNow(context: Context) {
+            if (!hasPolicyAccess(context)) {
+                markPolicyAccessLost(context)
+                return
+            }
+            discardStaleSnapshot(context)
+            try {
+                restoreImmediatelyIfNeeded(context)
+            } catch (_: SecurityException) {
+                markPolicyAccessLost(context)
+                return
+            }
+            clearSnapshot(context)
+        }
+
+        private fun enterClassSilence(
+            context: Context,
+            endAtMillis: Long,
+            replaceActiveUntil: Boolean = false,
+        ) {
+            if (!hasPolicyAccess(context)) {
+                markPolicyAccessLost(context)
+                return
+            }
+            discardStaleSnapshot(context)
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val prefs = prefs(context)
             val activeUntil = prefs.getLong(keyActiveUntilMillis, 0L)
@@ -251,8 +306,9 @@ class ClassSilenceScheduler : BroadcastReceiver() {
                     .apply()
             }
 
-            val nextActiveUntil = maxOf(activeUntil, endAtMillis)
-            prefs.edit().putLong(keyActiveUntilMillis, nextActiveUntil).apply()
+            val nextActiveUntil = if (replaceActiveUntil) endAtMillis else maxOf(activeUntil, endAtMillis)
+            prefs.edit().putLong(keyActiveUntilMillis, nextActiveUntil)
+                .remove(keyPolicyAccessLost).apply()
 
             if (audioManager.ringerMode != AudioManager.RINGER_MODE_SILENT) {
                 audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
@@ -260,7 +316,11 @@ class ClassSilenceScheduler : BroadcastReceiver() {
         }
 
         private fun restoreIfNeeded(context: Context, triggerEndAtMillis: Long) {
-            if (!hasPolicyAccess(context)) return
+            if (!hasPolicyAccess(context)) {
+                markPolicyAccessLost(context)
+                return
+            }
+            discardStaleSnapshot(context)
             val prefs = prefs(context)
             val now = System.currentTimeMillis()
             val activeUntil = prefs.getLong(keyActiveUntilMillis, 0L)

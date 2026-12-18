@@ -191,11 +191,15 @@ class _WindowsShellState extends State<WindowsShell>
   }
 
   Future<void> _maybeRunDesktopForegroundAutoSync() async {
+    bool canOpenLogin() =>
+        mounted &&
+        !_isMiniMode &&
+        !_switching &&
+        ModalRoute.of(context)?.isCurrent == true;
     if (!AppPlatform.instance.isWindows ||
         !AutoSyncService.supportsForegroundDesktopAutoSync ||
         _isDesktopForegroundSyncRunning ||
-        !mounted ||
-        ModalRoute.of(context)?.isCurrent != true) {
+        !canOpenLogin()) {
       return;
     }
 
@@ -209,12 +213,15 @@ class _WindowsShellState extends State<WindowsShell>
       }
 
       final beforeSnapshot = await AutoSyncService.loadSnapshot();
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!canOpenLogin()) return;
 
-      await AutoSyncService.recordDesktopForegroundSyncStart();
-      if (!mounted) return;
       final source = await AppStorage.instance.loadActiveScheduleSource();
-      if (!mounted) return;
+      if (!canOpenLogin()) return;
+      await AutoSyncService.recordDesktopForegroundSyncStart();
+      if (!mounted || !canOpenLogin()) {
+        await AutoSyncService.recordDesktopForegroundSyncIncomplete();
+        return;
+      }
 
       await Navigator.of(context).push(
         MaterialPageRoute(

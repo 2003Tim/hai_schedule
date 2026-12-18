@@ -106,6 +106,14 @@ void main() {
         lessThan(script.indexOf('UNDERGRAD_NOT_FOUND')),
       );
       expect(script, isNot(contains("indexOf('404')")));
+      final notFoundPattern = RegExp(
+        RegExp(r'var notFound = /(.*)/i;').firstMatch(script)!.group(1)!,
+        caseSensitive: false,
+      );
+      expect(notFoundPattern.hasMatch('HTTP Status 404 – Not Found'), isTrue);
+      expect(notFoundPattern.hasMatch('HTTP状态 404 - 未找到'), isTrue);
+      expect(notFoundPattern.hasMatch('海甸3-404'), isFalse);
+      expect(notFoundPattern.hasMatch('课程详情：HTTP Status 404'), isFalse);
       expect(script, contains('#xnxq01id'));
       expect(script, contains('#timetable'));
       expect(script, contains('#loginForm'));

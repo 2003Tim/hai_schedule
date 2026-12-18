@@ -183,8 +183,13 @@ class SyncRepository {
 
   final AppStorage _storage;
 
-  Future<StoredAutoSyncRecord> loadRecord({String? semesterCode}) =>
-      _storage.loadAutoSyncRecord(semesterCode: semesterCode);
+  Future<StoredAutoSyncRecord> loadRecord({
+    String? semesterCode,
+    ScheduleSource? scheduleSource,
+  }) => _storage.loadAutoSyncRecord(
+    semesterCode: semesterCode,
+    source: scheduleSource,
+  );
 
   Future<void> saveFrequency(String frequency, {int? customIntervalMinutes}) =>
       _storage.saveAutoSyncSettings(
@@ -199,6 +204,7 @@ class SyncRepository {
     String? diffSummary,
     String? error,
     String? cookieSnapshot,
+    ScheduleSource? scheduleSource,
     String? semesterCode,
     bool clearError = false,
     bool clearDiffSummary = false,
@@ -223,6 +229,7 @@ class SyncRepository {
         clearDiffSummary: clearDiffSummary,
         clearNextSyncTime: clearNextSyncTime,
       ),
+      source: scheduleSource,
     );
   }
 
@@ -243,13 +250,16 @@ class SyncRepository {
     );
   }
 
-  Future<SemesterSyncRecord?> loadSemesterSyncRecord(String semesterCode) =>
-      _storage.loadSemesterSyncRecord(semesterCode);
+  Future<SemesterSyncRecord?> loadSemesterSyncRecord(
+    String semesterCode, {
+    ScheduleSource? source,
+  }) => _storage.loadSemesterSyncRecord(semesterCode, source: source);
 
-  Future<void> saveCookieSnapshot(String cookie) =>
-      _storage.saveCookieSnapshot(cookie);
+  Future<void> saveCookieSnapshot(String cookie, {ScheduleSource? source}) =>
+      _storage.saveCookieSnapshot(cookie, source: source);
 
-  Future<String?> loadCookieSnapshot() => _storage.loadCookieSnapshot();
+  Future<String?> loadCookieSnapshot({ScheduleSource? source}) =>
+      _storage.loadCookieSnapshot(source: source);
 
   Future<void> saveStudentId(String studentId) =>
       _storage.saveStudentId(studentId);

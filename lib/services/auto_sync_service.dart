@@ -45,7 +45,6 @@ class AutoSyncService {
   static const int maxCustomIntervalMinutes =
       AutoSyncSchedulePolicy.maxCustomIntervalMinutes;
 
-  static final ScheduleRepository _scheduleRepository = ScheduleRepository();
   static final SyncRepository _syncRepository = SyncRepository();
 
   /// 内部运行实例，承担"互斥锁"与"可注入依赖"职责。
@@ -67,8 +66,12 @@ class AutoSyncService {
   static bool get _isAndroid =>
       debugForceAndroid ?? AppPlatform.instance.isAndroid;
 
-  static Future<AutoSyncSettings> loadSettings() async {
-    final record = await _syncRepository.loadRecord();
+  static Future<AutoSyncSettings> loadSettings({
+    ScheduleSource? scheduleSource,
+  }) async {
+    final record = await _syncRepository.loadRecord(
+      scheduleSource: scheduleSource,
+    );
     return AutoSyncSettings(
       frequency: AutoSyncFrequency.fromValue(record.frequency),
       customIntervalMinutes: normalizeCustomIntervalMinutes(
@@ -131,22 +134,28 @@ class AutoSyncService {
     );
   }
 
-  static Future<void> handleCredentialCleared() async {
+  static Future<void> handleCredentialCleared({
+    ScheduleSource? scheduleSource,
+  }) async {
+    final storage = AppStorage.instance;
+    final source = scheduleSource ?? await storage.loadActiveScheduleSource();
     // WebView2 needs a live controller. Force cleanup before the next
     // navigation even when the credentials were cleared outside login.
     if (AppPlatform.instance.isWindows || AppPlatform.instance.isIOS) {
       await WebviewSessionCleanup.markPending();
     }
-    final source = await AppStorage.instance.loadActiveScheduleSource();
-    await AppStorage.instance.setSyncInvalidationFlag(true);
-    await _cancelBackgroundSync();
+    await storage.setSyncInvalidationFlag(true, source: source);
+    await _cancelBackgroundSync(scheduleSource: source);
     await AuthCredentialsService.instance.clear(strict: true, source: source);
-    await AppStorage.instance.clearCookieSnapshot(strict: true);
-    await DioClient.clearAllSessions();
-    await _clearLiveWebViewCookies(strict: true);
+    await storage.clearCookieSnapshot(strict: true, source: source);
+    if (await storage.loadActiveScheduleSource() == source) {
+      await DioClient.clearAllSessions();
+      await _clearLiveWebViewCookies(strict: true);
+    }
     await _syncRepository.saveStatus(
       state: AutoSyncState.idle.value,
       source: 'credential_clear',
+      scheduleSource: source,
       message: '已清除保存的账号信息，后台自动同步已停用',
       clearError: true,
       clearDiffSummary: true,
@@ -181,10 +190,16 @@ class AutoSyncService {
     );
   }
 
-  static Future<AutoSyncSnapshot> loadSnapshot({String? semesterCode}) async {
-    final record = await _syncRepository.loadRecord(semesterCode: semesterCode);
-    final settings = await loadSettings();
-    final ready = await hasCredentialReady();
+  static Future<AutoSyncSnapshot> loadSnapshot({
+    String? semesterCode,
+    ScheduleSource? scheduleSource,
+  }) async {
+    final record = await _syncRepository.loadRecord(
+      semesterCode: semesterCode,
+      scheduleSource: scheduleSource,
+    );
+    final settings = await loadSettings(scheduleSource: scheduleSource);
+    final ready = await hasCredentialReady(scheduleSource: scheduleSource);
     return AutoSyncSnapshot(
       settings: settings,
       state: AutoSyncState.fromValue(record.state),
@@ -201,26 +216,37 @@ class AutoSyncService {
     );
   }
 
-  static Future<bool> hasCredentialReady() async {
-    if (await AppStorage.instance.loadSyncInvalidationFlag()) {
+  static Future<bool> hasCredentialReady({
+    ScheduleSource? scheduleSource,
+  }) async {
+    final source =
+        scheduleSource ?? await AppStorage.instance.loadActiveScheduleSource();
+    if (await AppStorage.instance.loadSyncInvalidationFlag(source: source)) {
       return false;
     }
-    final record = await _syncRepository.loadRecord();
+    final record = await _syncRepository.loadRecord(scheduleSource: source);
     final hasSemester = record.semesterCode?.isNotEmpty ?? false;
     if (!hasSemester) return false;
     if (record.cookieSnapshot?.isNotEmpty ?? false) return true;
-    final source = await AppStorage.instance.loadActiveScheduleSource();
     return await AuthCredentialsService.instance.load(source: source) != null;
   }
 
   static Future<bool> captureCookieSnapshot({int retries = 3}) async {
     if (!_isAndroid) return false;
 
+    final storage = AppStorage.instance;
+    final source = await storage.loadActiveScheduleSource();
+    final generation = await storage.loadAuthGeneration(source);
     for (var attempt = 0; attempt < retries; attempt++) {
       await _flushCookies();
-      final cookie = await _readLiveCookieBundle();
+      final cookie = await _readLiveCookieBundle(source);
       if (cookie != null && cookie.isNotEmpty) {
-        await _storeCookieSnapshot(cookie);
+        if (await storage.loadActiveScheduleSource() != source ||
+            await storage.loadAuthGeneration(source) != generation ||
+            await storage.loadSyncInvalidationFlag(source: source)) {
+          return false;
+        }
+        await _syncRepository.saveCookieSnapshot(cookie, source: source);
         return true;
       }
       if (attempt < retries - 1) {
@@ -233,20 +259,24 @@ class AutoSyncService {
   static Future<bool> shouldSync({
     AutoSyncSettings? settings,
     bool force = false,
+    ScheduleSource? scheduleSource,
   }) async {
     if (!_supportsTimedAutoSync) return false;
     if (force) return true;
 
-    final resolvedSettings = settings ?? await loadSettings();
+    final resolvedSettings =
+        settings ?? await loadSettings(scheduleSource: scheduleSource);
     if (resolvedSettings.frequency == AutoSyncFrequency.manual) {
       return false;
     }
 
-    if (!await hasCredentialReady()) {
+    if (!await hasCredentialReady(scheduleSource: scheduleSource)) {
       return false;
     }
 
-    final record = await _syncRepository.loadRecord();
+    final record = await _syncRepository.loadRecord(
+      scheduleSource: scheduleSource,
+    );
     final now = DateTime.now();
     final interval = resolvedSettings.interval;
 
@@ -299,19 +329,29 @@ class AutoSyncService {
       return AutoSyncResult.skipped('当前平台不需要自动同步', await loadSnapshot());
     }
 
+    final storage = AppStorage.instance;
+    final scheduleSource = await storage.loadActiveScheduleSource();
     if (!_runner.tryAcquire()) {
       return AutoSyncResult.skipped('已有同步任务正在进行', await loadSnapshot());
     }
 
     ({ScheduleSource scheduleSource, String semester, int generation})? ticket;
-    final storage = AppStorage.instance;
+    final now = DateTime.now();
+    var wroteSyncing = false;
+    Future<AutoSyncSnapshot> snapshot() => loadSnapshot(
+      semesterCode: ticket?.semester,
+      scheduleSource: scheduleSource,
+    );
 
     Future<bool> stillCurrent() async {
       final captured = ticket;
       if (captured == null) return true;
       return await storage.loadActiveScheduleSource() ==
               captured.scheduleSource &&
-          await storage.loadActiveSemesterCode() == captured.semester &&
+          await storage.loadActiveSemesterCode(
+                source: captured.scheduleSource,
+              ) ==
+              captured.semester &&
           await storage.loadAuthGeneration(captured.scheduleSource) ==
               captured.generation &&
           !await storage.loadSyncInvalidationFlag(
@@ -319,34 +359,55 @@ class AutoSyncService {
           );
     }
 
-    Future<AutoSyncResult> staleResult() async => AutoSyncResult.skipped(
-      '同步期间课表来源、学期或账号已变化，已丢弃旧结果',
-      await loadSnapshot(),
-    );
+    Future<AutoSyncResult> staleResult() async {
+      final captured = ticket;
+      if (wroteSyncing && captured != null) {
+        await storage.discardStaleAutoSyncAttempt(
+          source: captured.scheduleSource,
+          semester: captured.semester,
+          startedAt: now,
+        );
+      }
+      return AutoSyncResult.skipped(
+        '同步期间课表来源、学期或账号已变化，已丢弃旧结果',
+        await snapshot(),
+      );
+    }
 
     try {
-      final settings = await loadSettings();
-      final ready = await hasCredentialReady();
-      if (!force && !await shouldSync(settings: settings)) {
-        return AutoSyncResult.skipped('未到自动同步时间', await loadSnapshot());
+      final settings = await loadSettings(scheduleSource: scheduleSource);
+      final ready = await hasCredentialReady(scheduleSource: scheduleSource);
+      if (!force &&
+          !await shouldSync(
+            settings: settings,
+            scheduleSource: scheduleSource,
+          )) {
+        return AutoSyncResult.skipped('未到自动同步时间', await snapshot());
       }
       if (force && !ready) {
-        await _markLoginRequired('请先”登录并刷新课表”一次，再开启自动同步', source: source);
+        await _markLoginRequired(
+          '请先”登录并刷新课表”一次，再开启自动同步',
+          source: source,
+          scheduleSource: scheduleSource,
+        );
         return AutoSyncResult.loginRequired(
           '请先”登录并刷新课表”一次，再开启自动同步',
-          await loadSnapshot(),
+          await snapshot(),
         );
       }
 
-      final now = DateTime.now();
-      final scheduleSource =
-          await AppStorage.instance.loadActiveScheduleSource();
-      final semester = await _scheduleRepository.loadActiveSemesterCode();
+      final semester = await storage.loadActiveSemesterCode(
+        source: scheduleSource,
+      );
       if (semester == null || semester.isEmpty) {
-        await _markLoginRequired('缺少学期信息，请先手动登录抓取一次', source: source);
+        await _markLoginRequired(
+          '缺少学期信息，请先手动登录抓取一次',
+          source: source,
+          scheduleSource: scheduleSource,
+        );
         return AutoSyncResult.loginRequired(
           '缺少学期信息，请先手动登录抓取一次',
-          await loadSnapshot(),
+          await snapshot(),
         );
       }
 
@@ -362,9 +423,12 @@ class AutoSyncService {
         source: source,
         message: source == 'manual' ? '正在同步课表...' : '正在自动检查课表更新...',
         semesterCode: semester,
+        scheduleSource: scheduleSource,
       );
+      wroteSyncing = true;
 
-      final cookie = await _readCookie();
+      final cookie = await _readCookie(scheduleSource);
+      if (!await stillCurrent()) return staleResult();
       final courseRepository = CourseRepository();
       final fetchResult = await courseRepository
           .syncCourse(
@@ -385,7 +449,11 @@ class AutoSyncService {
       if (!await stillCurrent()) return staleResult();
       final latestCookie = courseRepository.currentCookie;
       final previous =
-          (await _scheduleRepository.loadCache(semesterCode: semester)).courses;
+          (await storage.loadSemesterArchive(
+            semester,
+            source: scheduleSource,
+          ))?.courses ??
+          const <Course>[];
       final diff = AutoSyncCourseDiff.buildSummary(
         previous,
         fetchResult.courses,
@@ -412,54 +480,69 @@ class AutoSyncService {
       );
       if (!committed || !await stillCurrent()) return staleResult();
       await provider.reloadFromStorage();
-      await _scheduleNextAfterSuccess();
+      if (!await stillCurrent()) return staleResult();
+      await _scheduleNextAfterSuccess(scheduleSource: scheduleSource);
 
-      final snapshot = await loadSnapshot(semesterCode: semester);
+      final resultSnapshot = await snapshot();
       return AutoSyncResult.success(
         fetchResult.courses.length,
         _buildSuccessMessage(
           fetchResult.courses.length,
-          snapshot.lastDiffSummary,
+          resultSnapshot.lastDiffSummary,
         ),
-        snapshot,
+        resultSnapshot,
       );
     } on InvalidCredentialsException catch (e) {
       if (!await stillCurrent()) return staleResult();
-      await handleCredentialCleared();
+      await handleCredentialCleared(scheduleSource: scheduleSource);
       await _markLoginRequired(
         e.message,
         source: source,
+        scheduleSource: scheduleSource,
+        semesterCode: ticket?.semester,
         error: 'invalid_credentials',
       );
-      return AutoSyncResult.loginRequired(e.message, await loadSnapshot());
+      return AutoSyncResult.loginRequired(e.message, await snapshot());
     } on LoginExpiredException catch (e) {
       if (!await stillCurrent()) return staleResult();
-      await _clearInvalidCookieSnapshot();
+      await storage.clearCookieSnapshot(source: scheduleSource);
+      if (!await stillCurrent()) return staleResult();
       await _markLoginRequired(
         e.message,
         source: source,
+        scheduleSource: scheduleSource,
+        semesterCode: ticket?.semester,
         error: 'login_expired',
       );
-      return AutoSyncResult.loginRequired(e.message, await loadSnapshot());
+      return AutoSyncResult.loginRequired(e.message, await snapshot());
     } catch (e, st) {
       if (!await stillCurrent()) return staleResult();
       debugPrint('自动同步失败: $e');
       debugPrint('$st');
       final requiresLogin = _looksLikeLoginFailure(e.toString());
       if (requiresLogin) {
-        await _clearInvalidCookieSnapshot();
+        await storage.clearCookieSnapshot(source: scheduleSource);
+        if (!await stillCurrent()) return staleResult();
         await _markLoginRequired(
           LoginExpiredException.defaultMessage,
           source: source,
+          scheduleSource: scheduleSource,
+          semesterCode: ticket?.semester,
           error: e.toString(),
         );
         return AutoSyncResult.loginRequired(
           LoginExpiredException.defaultMessage,
-          await loadSnapshot(),
+          await snapshot(),
         );
       }
-      await _markFailed('自动同步失败: $e', source: source, error: e.toString());
-      return AutoSyncResult.failed('自动同步失败: $e', await loadSnapshot());
+      await _markFailed(
+        '自动同步失败: $e',
+        source: source,
+        scheduleSource: scheduleSource,
+        semesterCode: ticket?.semester,
+        error: e.toString(),
+      );
+      return AutoSyncResult.failed('自动同步失败: $e', await snapshot());
     } finally {
       _runner.release();
     }
@@ -485,15 +568,18 @@ class AutoSyncService {
     return AutoSyncSchedulePolicy.normalizeCustomIntervalMinutes(minutes);
   }
 
-  static Future<void> _scheduleNextAfterSuccess() async {
-    final settings = await loadSettings();
-    final ready = await hasCredentialReady();
+  static Future<void> _scheduleNextAfterSuccess({
+    ScheduleSource? scheduleSource,
+  }) async {
+    final settings = await loadSettings(scheduleSource: scheduleSource);
+    final ready = await hasCredentialReady(scheduleSource: scheduleSource);
     await _configureBackgroundSync(
       enabled: ready && settings.backgroundEnabled,
       frequency: settings.frequency,
       customIntervalMinutes: settings.customIntervalMinutes,
       afterSuccessfulSync: ready && settings.backgroundEnabled,
       preserveExistingCustomSchedule: true,
+      scheduleSource: scheduleSource,
     );
   }
 
@@ -512,21 +598,26 @@ class AutoSyncService {
     String message, {
     required String source,
     String? error,
+    ScheduleSource? scheduleSource,
+    String? semesterCode,
   }) async {
     await _syncRepository.saveStatus(
       state: AutoSyncState.failed.value,
       source: source,
       message: message,
       error: error,
+      scheduleSource: scheduleSource,
+      semesterCode: semesterCode,
     );
-    final settings = await loadSettings();
-    final ready = await hasCredentialReady();
+    final settings = await loadSettings(scheduleSource: scheduleSource);
+    final ready = await hasCredentialReady(scheduleSource: scheduleSource);
     await _configureBackgroundSync(
       enabled: ready && settings.backgroundEnabled,
       frequency: settings.frequency,
       customIntervalMinutes: settings.customIntervalMinutes,
       afterSuccessfulSync: false,
       preserveExistingCustomSchedule: true,
+      scheduleSource: scheduleSource,
     );
   }
 
@@ -534,21 +625,26 @@ class AutoSyncService {
     String message, {
     required String source,
     String? error,
+    ScheduleSource? scheduleSource,
+    String? semesterCode,
   }) async {
     await _syncRepository.saveStatus(
       state: AutoSyncState.loginRequired.value,
       source: source,
       message: message,
       error: error,
+      scheduleSource: scheduleSource,
+      semesterCode: semesterCode,
     );
-    final settings = await loadSettings();
-    final ready = await hasCredentialReady();
+    final settings = await loadSettings(scheduleSource: scheduleSource);
+    final ready = await hasCredentialReady(scheduleSource: scheduleSource);
     await _configureBackgroundSync(
       enabled: ready && settings.backgroundEnabled,
       frequency: settings.frequency,
       customIntervalMinutes: settings.customIntervalMinutes,
       afterSuccessfulSync: false,
       preserveExistingCustomSchedule: true,
+      scheduleSource: scheduleSource,
     );
   }
 
@@ -578,10 +674,17 @@ class AutoSyncService {
     int? customIntervalMinutes,
     required bool afterSuccessfulSync,
     required bool preserveExistingCustomSchedule,
+    ScheduleSource? scheduleSource,
   }) async {
+    final storage = AppStorage.instance;
+    final activeSource = await storage.loadActiveScheduleSource();
+    if (scheduleSource != null && scheduleSource != activeSource) return;
     if (AppPlatform.instance.isWindows) {
       if (!enabled || frequency == AutoSyncFrequency.manual) {
-        await _syncRepository.saveStatus(clearNextSyncTime: true);
+        await _syncRepository.saveStatus(
+          clearNextSyncTime: true,
+          scheduleSource: activeSource,
+        );
         return;
       }
 
@@ -593,7 +696,7 @@ class AutoSyncService {
         frequency: frequency,
         customIntervalMinutes: normalizedCustomIntervalMinutes,
       );
-      final snapshot = await loadSnapshot();
+      final snapshot = await loadSnapshot(scheduleSource: activeSource);
       final nextTime = _computeNextSyncTime(
         settings: settings,
         now: DateTime.now(),
@@ -604,18 +707,26 @@ class AutoSyncService {
         lastAttemptTime: snapshot.lastAttemptTime,
       );
       if (nextTime == null) {
-        await _syncRepository.saveStatus(clearNextSyncTime: true);
+        await _syncRepository.saveStatus(
+          clearNextSyncTime: true,
+          scheduleSource: activeSource,
+        );
       } else {
-        await _syncRepository.saveStatus(nextSyncTime: nextTime);
+        await _syncRepository.saveStatus(
+          nextSyncTime: nextTime,
+          scheduleSource: activeSource,
+        );
       }
       return;
     }
 
     if (!AppPlatform.instance.isAndroid) return;
-    final activeSource = await AppStorage.instance.loadActiveScheduleSource();
     if (activeSource.isUndergraduate) {
-      await _cancelBackgroundSync();
-      await _syncRepository.saveStatus(clearNextSyncTime: true);
+      await _cancelBackgroundSync(scheduleSource: activeSource);
+      await _syncRepository.saveStatus(
+        clearNextSyncTime: true,
+        scheduleSource: activeSource,
+      );
       return;
     }
     try {
@@ -628,14 +739,24 @@ class AutoSyncService {
             'preserveExistingCustomSchedule': preserveExistingCustomSchedule,
             'source': activeSource.value,
           });
+      if (await storage.loadActiveScheduleSource() != activeSource) return;
       if (next == null || next.isEmpty) {
-        await _syncRepository.saveStatus(clearNextSyncTime: true);
+        await _syncRepository.saveStatus(
+          clearNextSyncTime: true,
+          scheduleSource: activeSource,
+        );
       } else {
         final nextTime = DateTime.tryParse(next);
         if (nextTime == null) {
-          await _syncRepository.saveStatus(clearNextSyncTime: true);
+          await _syncRepository.saveStatus(
+            clearNextSyncTime: true,
+            scheduleSource: activeSource,
+          );
         } else {
-          await _syncRepository.saveStatus(nextSyncTime: nextTime);
+          await _syncRepository.saveStatus(
+            nextSyncTime: nextTime,
+            scheduleSource: activeSource,
+          );
         }
       }
     } on PlatformException catch (e) {
@@ -643,9 +764,13 @@ class AutoSyncService {
     }
   }
 
-  static Future<void> _cancelBackgroundSync({bool strict = false}) async {
+  static Future<void> _cancelBackgroundSync({
+    bool strict = false,
+    ScheduleSource? scheduleSource,
+  }) async {
     if (!_isAndroid) return;
     final activeSource = await AppStorage.instance.loadActiveScheduleSource();
+    if (scheduleSource != null && activeSource != scheduleSource) return;
     try {
       await _channel.invokeMethod<void>('cancelBackgroundSync', {
         'source': activeSource.value,
@@ -688,16 +813,7 @@ class AutoSyncService {
     }
   }
 
-  static Future<void> _storeCookieSnapshot(String cookie) async {
-    await _syncRepository.saveCookieSnapshot(cookie);
-  }
-
-  static Future<void> _clearInvalidCookieSnapshot() async {
-    await AppStorage.instance.clearCookieSnapshot();
-  }
-
-  static Future<String?> _readLiveCookieBundle() async {
-    final source = await AppStorage.instance.loadActiveScheduleSource();
+  static Future<String?> _readLiveCookieBundle(ScheduleSource source) async {
     final cookies = <String>[];
     final urls =
         source.isUndergraduate
@@ -736,18 +852,10 @@ class AutoSyncService {
         .join('; ');
   }
 
-  static Future<String?> _readCookie() async {
-    final live = await _readLiveCookieBundle();
-    if (live != null && live.isNotEmpty) {
-      await _storeCookieSnapshot(live);
-      return live;
-    }
-
-    final stored = await _syncRepository.loadCookieSnapshot();
-    if (stored != null && stored.isNotEmpty) {
-      return stored;
-    }
-    return null;
+  static Future<String?> _readCookie(ScheduleSource source) async {
+    final live = await _readLiveCookieBundle(source);
+    if (live != null && live.isNotEmpty) return live;
+    return _syncRepository.loadCookieSnapshot(source: source);
   }
 
   static bool _looksLikeLoginFailure(String message) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +8,8 @@ import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/auth_credentials_service.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
+import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/services/app_repositories.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
 import 'package:hai_schedule/services/webview_session_cleanup.dart';
 
@@ -82,6 +86,82 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(nativeCredentialsChannel, null);
   });
+
+  test(
+    'cookie snapshot writes are source scoped and never revive invalid auth',
+    () async {
+      final storage = AppStorage.instance;
+      const graduate = ScheduleSource.graduate;
+      const undergrad = ScheduleSource.undergraduate;
+      await storage.saveCookieSnapshot('sid=undergrad', source: undergrad);
+      await storage.setSyncInvalidationFlag(true, source: graduate);
+      await storage.saveActiveScheduleSource(undergrad);
+      await storage.saveCookieSnapshot('sid=old', source: graduate);
+
+      expect(await storage.loadSyncInvalidationFlag(source: graduate), isTrue);
+      expect(await storage.loadCookieSnapshot(source: graduate), isNull);
+      expect(await storage.loadCookieSnapshot(), 'sid=undergrad');
+      await storage.clearCookieSnapshot(source: graduate);
+      expect(await storage.loadCookieSnapshot(), 'sid=undergrad');
+    },
+  );
+
+  test(
+    'a source switch discards the in-flight attempt without marking the new source failed',
+    () async {
+      final storage = AppStorage.instance;
+      const graduate = ScheduleSource.graduate;
+      const undergrad = ScheduleSource.undergraduate;
+      await storage.saveActiveSemesterCode('20251');
+      await storage.saveCookieSnapshot('sid=graduate', source: graduate);
+      AppPlatform.debugOverride = const FakeAppPlatform();
+      final provider = ScheduleProvider();
+      addTearDown(provider.dispose);
+      await provider.ready;
+      AppPlatform.debugOverride = const FakeAppPlatform(android: true);
+      final reachedCookieRead = Completer<void>();
+      final resumeCookieRead = Completer<void>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(autoSyncChannel, (call) async {
+            autoSyncCalls.add(call);
+            if (call.method == 'getCookie' && !reachedCookieRead.isCompleted) {
+              reachedCookieRead.complete();
+              await resumeCookieRead.future;
+              throw StateError('old read failed');
+            }
+            return null;
+          });
+
+      final attempt = AutoSyncService.tryAutoSync(provider, force: true);
+      await reachedCookieRead.future.timeout(const Duration(seconds: 5));
+      expect(
+        (await storage.loadAutoSyncRecord(source: graduate)).state,
+        'syncing',
+      );
+      await storage.saveActiveScheduleSource(undergrad);
+      await storage.saveActiveSemesterCode('20252');
+      final next = DateTime(2026, 12, 20, 8);
+      await SyncRepository().saveStatus(
+        state: 'success',
+        nextSyncTime: next,
+        scheduleSource: undergrad,
+      );
+      resumeCookieRead.complete();
+
+      expect((await attempt).attempted, isFalse);
+      expect(
+        (await storage.loadAutoSyncRecord(source: graduate)).state,
+        'idle',
+      );
+      final current = await storage.loadAutoSyncRecord(source: undergrad);
+      expect(current.state, 'success');
+      expect(current.nextSyncTime, next);
+      expect(
+        autoSyncCalls.map((call) => call.method),
+        isNot(contains('cancelBackgroundSync')),
+      );
+    },
+  );
 
   test(
     'native invalidation prevents secure credentials from being replayed',

@@ -3,9 +3,10 @@
 #include <wrl.h>
 
 #include <format>
-#include <string_view>
 #include <iostream>
+#include <utility>
 
+#include "portal_navigation_policy.h"
 #include "util/composition.desktop.interop.h"
 #include "util/string_converter.h"
 #include "webview_host.h"
@@ -15,28 +16,21 @@ using namespace Microsoft::WRL;
 namespace {
 
 bool IsPortalHttpsUri(const wchar_t* value) {
-  if (!value) return false;
-  const std::wstring_view uri(value);
-  constexpr std::wstring_view https = L"https://";
-  if (uri.size() < https.size() ||
-      _wcsnicmp(uri.data(), https.data(), https.size()) != 0) {
-    return false;
-  }
-  const auto authority = uri.substr(https.size()).substr(
-      0, uri.substr(https.size()).find_first_of(L"/?#"));
-  constexpr std::wstring_view hosts[] = {
-      L"authserver.hainanu.edu.cn", L"ehall.hainanu.edu.cn",
-      L"jxgl.hainanu.edu.cn"};
-  for (const auto host : hosts) {
-    if (authority.size() >= host.size() &&
-        _wcsnicmp(authority.data(), host.data(), host.size()) == 0 &&
-        (authority.size() == host.size() || authority.substr(host.size()) == L":443")) {
-      return true;
-    }
-  }
-  return false;
+  return value && portal_navigation::PermitsHttps(value);
 }
 
+bool ClearBrowsingData(ICoreWebView2* webview, const wchar_t* method,
+                       Webview::ClearBrowsingDataCallback callback) {
+  if (!webview) return false;
+  return SUCCEEDED(webview->CallDevToolsProtocolMethod(
+      method, L"{}",
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+          [callback = std::move(callback)](HRESULT result, LPCWSTR) -> HRESULT {
+            callback(SUCCEEDED(result));
+            return S_OK;
+          })
+          .Get()));
+}
 
 inline void ConvertColor(COREWEBVIEW2_COLOR& webview_color, int32_t color) {
   webview_color.B = color & 0xFF;
@@ -200,16 +194,41 @@ void Webview::RegisterEventHandlers() {
 
   navigation_guard_installed_ = SUCCEEDED(webview_->add_NavigationStarting(
       Callback<ICoreWebView2NavigationStartingEventHandler>(
-          [this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args)
-              -> HRESULT {
+          [this](ICoreWebView2* sender,
+                 ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
             if (!portal_navigation_policy_) return S_OK;
             wil::unique_cotaskmem_string uri;
-            if (FAILED(args->get_Uri(&uri)) || !IsPortalHttpsUri(uri.get())) {
+            if (FAILED(args->get_Uri(&uri)) || !uri) {
               return args->put_Cancel(TRUE);
             }
-            return S_OK;
-          }).Get(),
+            if (IsPortalHttpsUri(uri.get())) return S_OK;
+
+            // Do not let the insecure request reach the network. Only an
+            // exact campus HTTP URL on its default port may be retried.
+            const auto upgraded = portal_navigation::UpgradeHttp(uri.get());
+            const HRESULT canceled = args->put_Cancel(TRUE);
+            if (FAILED(canceled) || upgraded.empty()) return canceled;
+            return sender->Navigate(upgraded.c_str());
+          })
+          .Get(),
       &event_registrations_.navigation_starting_token_));
+  const bool frame_guard_installed =
+      SUCCEEDED(webview_->add_FrameNavigationStarting(
+          Callback<ICoreWebView2NavigationStartingEventHandler>(
+              [this](ICoreWebView2*,
+                     ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                if (!portal_navigation_policy_) return S_OK;
+                wil::unique_cotaskmem_string uri;
+                if (FAILED(args->get_Uri(&uri)) ||
+                    !IsPortalHttpsUri(uri.get())) {
+                  return args->put_Cancel(TRUE);
+                }
+                return S_OK;
+              })
+              .Get(),
+          &event_registrations_.frame_navigation_starting_token_));
+  navigation_guard_installed_ =
+      navigation_guard_installed_ && frame_guard_installed;
 
   webview_->add_ContentLoading(
       Callback<ICoreWebView2ContentLoadingEventHandler>(
@@ -227,12 +246,21 @@ void Webview::RegisterEventHandlers() {
       Callback<ICoreWebView2NavigationCompletedEventHandler>(
           [this](ICoreWebView2* sender,
                  ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
-            BOOL is_success;
+            BOOL is_success = FALSE;
             args->get_IsSuccess(&is_success);
-            if (!is_success && on_load_error_callback_) {
-              COREWEBVIEW2_WEB_ERROR_STATUS web_error_status;
+            if (!is_success) {
+              auto web_error_status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
               args->get_WebErrorStatus(&web_error_status);
-              on_load_error_callback_(web_error_status);
+              // A policy upgrade cancels the old navigation. It must not
+              // complete a replacement navigation's loading state.
+              if (portal_navigation_policy_ &&
+                  web_error_status ==
+                      COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+                return S_OK;
+              }
+              if (on_load_error_callback_) {
+                on_load_error_callback_(web_error_status);
+              }
             }
 
             if (loading_state_changed_callback_) {
@@ -263,11 +291,20 @@ void Webview::RegisterEventHandlers() {
 
   webview_->add_SourceChanged(
       Callback<ICoreWebView2SourceChangedEventHandler>(
-          [this](ICoreWebView2* sender, IUnknown* args) -> HRESULT {
-            LPWSTR wurl;
-            if (url_changed_callback_ && webview_->get_Source(&wurl) == S_OK) {
-              std::string url = util::Utf8FromUtf16(wurl);
-              url_changed_callback_(url);
+          [this](ICoreWebView2* sender,
+                 ICoreWebView2SourceChangedEventArgs* args) -> HRESULT {
+            BOOL is_new_document = TRUE;
+            args->get_IsNewDocument(&is_new_document);
+            if (portal_navigation_policy_ && is_new_document &&
+                loading_state_changed_callback_) {
+              // This precedes the URL event. Same-document changes (hash /
+              // pushState) skip this, so Dart can forward them immediately.
+              loading_state_changed_callback_(WebviewLoadingState::Loading);
+            }
+            wil::unique_cotaskmem_string url;
+            if (url_changed_callback_ && SUCCEEDED(sender->get_Source(&url)) &&
+                url) {
+              url_changed_callback_(util::Utf8FromUtf16(url.get()));
             }
 
             return S_OK;
@@ -453,20 +490,16 @@ bool Webview::OpenDevTools() {
   return true;
 }
 
-bool Webview::ClearCookies() {
-  if (!IsValid()) {
-    return false;
-  }
-  return webview_->CallDevToolsProtocolMethod(L"Network.clearBrowserCookies",
-                                              L"{}", nullptr) == S_OK;
+bool Webview::ClearCookies(ClearBrowsingDataCallback callback) {
+  return IsValid() &&
+         ClearBrowsingData(webview_.get(), L"Network.clearBrowserCookies",
+                           std::move(callback));
 }
 
-bool Webview::ClearCache() {
-  if (!IsValid()) {
-    return false;
-  }
-  return webview_->CallDevToolsProtocolMethod(L"Network.clearBrowserCache",
-                                              L"{}", nullptr) == S_OK;
+bool Webview::ClearCache(ClearBrowsingDataCallback callback) {
+  return IsValid() &&
+         ClearBrowsingData(webview_.get(), L"Network.clearBrowserCache",
+                           std::move(callback));
 }
 
 bool Webview::SetCacheDisabled(bool disabled) {

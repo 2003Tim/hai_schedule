@@ -252,6 +252,26 @@ class ScheduleProjectionSupportTest {
         assertEquals(6, resolved[1].endSection)
     }
 
+    @Test
+    fun resolveDaySlots_sortsNoonBeforeAfternoonDespiteSectionIds() {
+        fun slot(id: String, section: Int) = ScheduleProjectionSupport.ProjectionSlot(
+            courseId = id, courseName = id, teacher = "", location = "",
+            weekday = 1, startSection = section, endSection = section,
+            activeWeeks = listOf(1), color = 0,
+        )
+        val initial = projectionPayload(listOf(slot("afternoon", 5), slot("noon", 15)))
+        val payload = initial.copy(
+            classTimes = initial.classTimes + ScheduleProjectionSupport.ProjectionClassTime(
+                section = 15, startTime = "13:45", endTime = "14:00",
+            ),
+        )
+        val target = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+            clear()
+            set(2026, Calendar.MARCH, 2, 9, 0)
+        }
+        assertEquals(listOf("noon", "afternoon"), payload.resolveDaySlots(target).map { it.courseId })
+    }
+
     private fun projectionPayload(
         slots: List<ScheduleProjectionSupport.ProjectionSlot>,
         overrides: List<ScheduleProjectionSupport.ProjectionOverride> = emptyList(),

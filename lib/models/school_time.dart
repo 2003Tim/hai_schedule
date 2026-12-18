@@ -5,8 +5,7 @@ class SchoolTimeConfig {
   SchoolTimeConfig({required this.name, required this.classTimes});
 
   ClassTime? getClassTime(int section) {
-    if (section < 1 || section > classTimes.length) return null;
-    return classTimes[section - 1];
+    return classTimes.where((item) => item.section == section).firstOrNull;
   }
 
   (String startTime, String endTime)? getSlotTime(

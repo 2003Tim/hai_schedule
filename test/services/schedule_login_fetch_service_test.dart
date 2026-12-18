@@ -49,6 +49,11 @@ void main() {
       expect(script, contains('SEMESTER_OPTIONS:'));
       expect(script, contains('req-1'));
       expect(script, contains("querySelectorAll('select')"));
+      expect(script, contains('selects.filter(isLikelySemesterSelect)'));
+      expect(script, contains('normalize(semesterSelects[i].value)'));
+      expect(script, contains('semesterSelects.forEach'));
+      expect(script, contains('xnxq|semester|term'));
+      expect(script, contains(r'\u5b66\u5e74|\u5b66\u671f'));
     });
 
     test('builds fetch schedule script with semester and bridge call', () {

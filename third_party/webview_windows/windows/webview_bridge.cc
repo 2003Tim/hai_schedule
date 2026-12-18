@@ -4,6 +4,8 @@
 #include <flutter/method_result_functions.h>
 
 #include <format>
+#include <memory>
+#include <utility>
 
 #ifdef HAVE_FLUTTER_D3D_TEXTURE
 #include "texture_bridge_gpu.h"
@@ -639,20 +641,23 @@ void WebviewBridge::HandleMethodCall(
     return result->Error(kMethodFailed);
   }
 
-  // clearCookies
-  if (method_name.compare(kMethodClearCookies) == 0) {
-    if (webview_->ClearCookies()) {
-      return result->Success();
-    }
-    return result->Error(kMethodFailed);
-  }
-
-  // clearCache
-  if (method_name.compare(kMethodClearCache) == 0) {
-    if (webview_->ClearCache()) {
-      return result->Success();
-    }
-    return result->Error(kMethodFailed);
+  if (method_name == kMethodClearCookies || method_name == kMethodClearCache) {
+    using Result = flutter::MethodResult<flutter::EncodableValue>;
+    auto pending = std::make_shared<std::unique_ptr<Result>>(std::move(result));
+    const auto complete = [pending](bool success) {
+      auto reply = std::move(*pending);
+      if (!reply) return;
+      if (success) {
+        reply->Success();
+      } else {
+        reply->Error(kMethodFailed);
+      }
+    };
+    const bool started = method_name == kMethodClearCookies
+                             ? webview_->ClearCookies(complete)
+                             : webview_->ClearCache(complete);
+    if (!started) complete(false);
+    return;
   }
 
   // setCacheDisabled: bool

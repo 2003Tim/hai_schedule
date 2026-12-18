@@ -38,10 +38,17 @@ abstract class LoginWebviewAdapter {
 }
 
 class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
-  final WebviewController _controller = WebviewController();
+  WindowsLoginWebviewAdapter() : _controller = WebviewController();
+
+  @visibleForTesting
+  WindowsLoginWebviewAdapter.withController(this._controller);
+
+  final WebviewController _controller;
   final List<StreamSubscription> _subscriptions = [];
 
   String? _latestUrl;
+  String? _lastReportedUrl;
+  bool _isLoading = false;
   bool _isReady = false;
   bool _loadFailed = false;
   LoginWebviewUrlNormalizer? _normalizeUrl;
@@ -67,6 +74,7 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
 
     _subscriptions.add(
       _controller.onLoadError.listen((error) {
+        if (error == WebErrorStatus.WebErrorStatusOperationCanceled) return;
         _loadFailed = true;
         _onLoadError?.call('登录页面加载失败（${error.name}），请重试。');
       }),
@@ -78,26 +86,37 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
       }),
     );
 
+    void forwardCurrentUrl() {
+      final url = _latestUrl;
+      if (!_isLoading &&
+          !_loadFailed &&
+          url != null &&
+          url != _lastReportedUrl) {
+        _lastReportedUrl = url;
+        onUrlChanged(url);
+      }
+    }
+
     _subscriptions.add(
       _controller.url.listen((url) {
         final parsed = Uri.tryParse(url);
         _latestUrl =
-            parsed != null &&
-                    PortalOriginPolicy.permits(parsed) &&
-                    _normalizeUrl?.call(url) != null
-                ? url
-                : null;
+            parsed != null && PortalOriginPolicy.permits(parsed) ? url : null;
+        // SourceChanged also fires for hash changes and history.pushState,
+        // which do not have a NavigationCompleted event.
+        forwardCurrentUrl();
       }),
     );
 
     _subscriptions.add(
       _controller.loadingState.listen((state) {
         if (state == LoadingState.loading) {
+          _isLoading = true;
           _loadFailed = false;
-        } else if (state == LoadingState.navigationCompleted &&
-            !_loadFailed &&
-            _latestUrl != null) {
-          onUrlChanged(_latestUrl!);
+          _lastReportedUrl = null;
+        } else if (state == LoadingState.navigationCompleted) {
+          _isLoading = false;
+          forwardCurrentUrl();
         }
       }),
     );
@@ -126,24 +145,29 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
 
   @override
   Future<void> loadTargetUrl(String targetUrl) async {
-    final normalized = _normalizeUrl?.call(targetUrl);
+    final normalized = (_normalizeUrl ??
+        PortalOriginPolicy.normalizeNavigation)(targetUrl);
     final parsed = normalized == null ? null : Uri.tryParse(normalized);
     if (parsed == null || !PortalOriginPolicy.permits(parsed)) {
       _onLoadError?.call('已阻止非校园 HTTPS 登录地址。');
       throw StateError('非允许的教务登录地址');
     }
     _loadFailed = false;
+    if (_latestUrl != normalized) _latestUrl = null;
     try {
       await _controller.loadUrl(normalized!);
     } catch (_) {
+      _isLoading = false;
+      _loadFailed = true;
       _onLoadError?.call('无法打开登录页面，请重试。');
       rethrow;
     }
   }
 
   @override
-  Future<void> stopLoading() {
-    return _controller.stop();
+  Future<void> stopLoading() async {
+    await _controller.stop();
+    _isLoading = false;
   }
 
   @override

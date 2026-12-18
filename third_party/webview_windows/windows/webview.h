@@ -77,6 +77,7 @@ struct EventRegistrations {
   EventRegistrationToken source_changed_token_{};
   EventRegistrationToken content_loading_token_{};
   EventRegistrationToken navigation_starting_token_{};
+  EventRegistrationToken frame_navigation_starting_token_{};
   EventRegistrationToken navigation_completed_token_{};
   EventRegistrationToken history_changed_token_{};
   EventRegistrationToken document_title_changed_token_{};
@@ -149,8 +150,9 @@ class Webview {
   void ExecuteScript(const std::string& script,
                      ScriptExecutedCallback callback);
   bool PostWebMessage(const std::string& json);
-  bool ClearCookies();
-  bool ClearCache();
+  using ClearBrowsingDataCallback = std::function<void(bool)>;
+  bool ClearCookies(ClearBrowsingDataCallback callback);
+  bool ClearCache(ClearBrowsingDataCallback callback);
   bool SetCacheDisabled(bool disabled);
   void SetPopupWindowPolicy(WebviewPopupWindowPolicy policy);
   bool SetUserAgent(const std::string& user_agent);

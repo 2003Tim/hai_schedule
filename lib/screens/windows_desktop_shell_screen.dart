@@ -25,6 +25,7 @@ class WindowsDesktopShellScreen extends StatefulWidget {
 }
 
 class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen> {
+  static const _semesterManagementLabel = '学期管理';
   static const _todayOutOfRangeMessage = '今日日期不在当前学期范围内，无法跳转。';
 
   int _selectedIndex = 0;
@@ -44,11 +45,10 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen> {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder:
-            (_) => LoginRouter(
-              initialSemesterCode: provider.currentSemesterCode,
-              source: source,
-            ),
+        builder: (_) => LoginRouter(
+          initialSemesterCode: provider.currentSemesterCode,
+          source: source,
+        ),
       ),
     );
   }
@@ -162,7 +162,7 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen> {
         ),
       ),
       const _DesktopDestination(
-        label: '学期管理',
+        label: _semesterManagementLabel,
         icon: Icons.school_rounded,
         page: SemesterManagementScreen(
           key: PageStorageKey('windows_semester_management'),
@@ -213,18 +213,25 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen> {
           (provider) => provider.canManageSemesters,
         );
 
+    if (!hasUnlockedSemesterManagement &&
+        _destinations[_selectedIndex].label == _semesterManagementLabel) {
+      _selectedIndex = 0;
+      _pageCache.removeWhere(
+        (index, _) => _destinations[index].label == _semesterManagementLabel,
+      );
+    }
+
     final width = MediaQuery.of(context).size.width;
-    final sideWidth =
-        width >= 1540
-            ? 304.0
-            : width >= 1380
-            ? 280.0
-            : 252.0;
+    final sideWidth = width >= 1540
+        ? 304.0
+        : width >= 1380
+        ? 280.0
+        : 252.0;
     final colorScheme = Theme.of(context).colorScheme;
     final navItems = <DesktopShellSidebarNavItem>[
       for (var index = 0; index < _destinations.length; index++)
         if (hasUnlockedSemesterManagement ||
-            _destinations[index].label != '学期管理')
+            _destinations[index].label != _semesterManagementLabel)
           DesktopShellSidebarNavItem(
             label: _destinations[index].label,
             icon: _destinations[index].icon,

@@ -34,48 +34,46 @@ private class InvalidCredentialsException(
 private data class SyncExecutionResult(
     val succeeded: Boolean,
     val shouldReschedule: Boolean = true,
+    val stale: Boolean = false,
 )
 
 class AutoSyncScheduler : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (isInvalidated(context)) {
-            cancel(context, clearNextSyncTime = true)
-            return
-        }
         logd("收到广播: ${intent.action}")
         when (intent.action) {
             ACTION_RUN -> {
                 val pendingResult = goAsync()
+                val prefs = flutterPrefs(context)
+                val source = activeSource(prefs)
+                val target = SyncTarget(source, activeSemester(prefs, source), authGeneration(prefs, source))
                 thread(name = "hai-schedule-auto-sync") {
                     var executionResult = SyncExecutionResult(succeeded = false)
                     try {
-                        executionResult = performSync(context)
+                        executionResult = performSync(context, previousTarget = target)
                     } catch (t: Throwable) {
-                        Log.e(TAG, "后台自动同步异常", t)
-                        writeState(
-                            context,
-                            state = "failed",
-                            message = "后台自动同步异常: ${t.message ?: "未知错误"}",
-                            error = "${t::class.java.simpleName}: ${t.message ?: "未知错误"}",
-                        )
-                    } finally {
-                        if (executionResult.shouldReschedule) {
-                            schedule(
-                                context,
-                                afterSuccessfulSync = executionResult.succeeded,
-                            )
-                        } else {
-                            cancel(context)
-                            synchronized(PREFS_WRITE_LOCK) {
-                                val prefs = flutterPrefs(context)
-                                val source = activeSource(prefs)
-                                prefs.edit()
-                                    .remove(flutterKey(KEY_NEXT_SYNC, source))
-                                    .commit()
+                        synchronized(PREFS_WRITE_LOCK) {
+                            if (isCurrent(context, prefs, target)) {
+                                Log.e(TAG, "后台自动同步异常: ${t::class.java.simpleName}")
+                                writeState(context, state = "failed", message = "后台自动同步异常",
+                                    error = t::class.java.simpleName, semester = target.semester, source = target.source)
                             }
                         }
-                        pendingResult.finish()
+                    } finally {
+                        try {
+                            synchronized(PREFS_WRITE_LOCK) {
+                                when (nativeSyncFinalization(executionResult.stale, isCurrent(context, prefs, target),
+                                    executionResult.shouldReschedule)) {
+                                    NativeSyncFinalization.IGNORE -> Unit
+                                    NativeSyncFinalization.RESCHEDULE ->
+                                        schedule(context, afterSuccessfulSync = executionResult.succeeded, source = target.source)
+                                    NativeSyncFinalization.DISABLE ->
+                                        cancel(context, clearNextSyncTime = true, source = target.source)
+                                }
+                            }
+                        } finally {
+                            pendingResult.finish()
+                        }
                     }
                 }
             }
@@ -102,31 +100,6 @@ class AutoSyncScheduler : BroadcastReceiver() {
         private const val BASE_URL = "https://ehall.hainanu.edu.cn"
         private const val INDEX_URL = "https://ehall.hainanu.edu.cn/gsapp/sys/wdkbapp/*default/index.do"
 
-        /**
-         * Hosts the background re-login is allowed to POST credentials to.
-         * Anything outside this list is rejected as a defence-in-depth measure
-         * against malicious or MITM'd login pages that inject a different
-         * <form action="..."> URL. (#S1)
-         */
-        private val ALLOWED_LOGIN_HOSTS: Set<String> = setOf(
-            "ehall.hainanu.edu.cn",
-            "authserver.hainanu.edu.cn",
-        )
-
-        /**
-         * Returns true if [url]'s host is in [ALLOWED_LOGIN_HOSTS] (case
-         * insensitive, port-stripped). Null/blank/unparseable input is
-         * treated as not allowed.
-         */
-        private fun isAllowedLoginHost(url: String?): Boolean {
-            if (url.isNullOrBlank()) return false
-            return try {
-                val host = java.net.URI(url).host?.lowercase(Locale.ROOT)
-                host != null && host in ALLOWED_LOGIN_HOSTS
-            } catch (_: Exception) {
-                false
-            }
-        }
         private const val API_URL = "https://ehall.hainanu.edu.cn/gsapp/sys/wdkbapp/modules/xskcb/xsjxrwcx.do"
         private const val WEBVIEW_USER_AGENT = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
 
@@ -334,7 +307,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             val target = previousTarget ?: SyncTarget(currentSource, currentSemester, authGeneration(prefs, currentSource))
             val source = target.source
             val semester = target.semester
-            if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+            if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
             if (source == SOURCE_UNDERGRADUATE) {
                 logd("后台同步终止: 本科课表使用前台登录抓取链路")
                 writeState(
@@ -385,7 +358,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             val cookie = try {
                 val liveCookie = readMergedLiveCookie()
                 if (!liveCookie.isNullOrBlank()) {
-                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
                     persistCookieSnapshot(context, prefs, liveCookie, source, target)
                     liveCookie
                 } else {
@@ -401,7 +374,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     tryBackgroundRelogin(context, source)
                 } catch (e: InvalidCredentialsException) {
                     if (isCurrent(context, prefs, target)) {
-                        handleInvalidCredentials(context, prefs, semester, e.message, source)
+                        handleInvalidCredentials(context, prefs, semester, e.message, source, target)
                     }
                     return SyncExecutionResult(
                         succeeded = false,
@@ -410,7 +383,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 }
                 if (!reloginCookie.isNullOrBlank()) {
                     logd("后台续登成功，准备重试同步")
-                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
                     persistCookieSnapshot(context, prefs, reloginCookie, source, target)
                     if (retryDepth >= 1) {
                         logd("后台同步重试次数已达上限，终止重试")
@@ -426,7 +399,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     }
                     return performSync(context, retryDepth = retryDepth + 1, previousTarget = target)
                 }
-                if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
                 logd("后台续登失败，无法继续同步")
                 clearPersistedCookieSnapshot(context, prefs, source)
                 writeState(
@@ -441,7 +414,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             }
 
             val json = fetchSchedulePayload(cookie, semester)
-            if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+            if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
             val responseText = json.toString()
             val code = json.optString("code")
             logd("课表接口返回 code=$code")
@@ -451,7 +424,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     tryBackgroundRelogin(context, source)
                 } catch (e: InvalidCredentialsException) {
                     if (isCurrent(context, prefs, target)) {
-                        handleInvalidCredentials(context, prefs, semester, e.message, source)
+                        handleInvalidCredentials(context, prefs, semester, e.message, source, target)
                     }
                     return SyncExecutionResult(
                         succeeded = false,
@@ -460,7 +433,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 }
                 if (!reloginCookie.isNullOrBlank()) {
                     logd("后台续登成功，正在重试课表接口")
-                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                    if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
                     persistCookieSnapshot(context, prefs, reloginCookie, source, target)
                     val retryJson = fetchSchedulePayload(reloginCookie, semester)
                     val retryText = retryJson.toString()
@@ -479,7 +452,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                         )
                     }
                 }
-                if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false)
+                if (!isCurrent(context, prefs, target)) return SyncExecutionResult(false, false, stale = true)
                 logd("后台同步失败: 登录态仍无效")
                 clearPersistedCookieSnapshot(context, prefs, source)
                 writeState(
@@ -720,23 +693,23 @@ class AutoSyncScheduler : BroadcastReceiver() {
             val credential = NativeCredentialStore.load(context, source) ?: return null
             return try {
                 logd("读取到已保存凭据，开始后台续登")
-                val cookieJar = linkedMapOf<String, String>()
+                val cookieJar = NativePortalCookies()
                 val loginPage = openRequest(
                     url = INDEX_URL,
                     cookieJar = cookieJar,
                     followRedirects = true,
                 )
-                logd("后台续登已获取登录页: ${loginPage.url}")
+                logd("后台续登已获取登录页")
                 val form = parseLoginForm(loginPage.url, loginPage.body) ?: return null
-                logd("后台续登已解析登录表单: ${form.actionUrl}")
+                logd("后台续登已解析登录表单")
 
                 // Defence-in-depth: only POST credentials to allow-listed
                 // hosts. A MITM'd or rogue portal page may inject an arbitrary
                 // <form action="...">; the background re-login refuses to
                 // submit to any host that is not part of the university
                 // authserver surface. (#S1)
-                if (!isAllowedLoginHost(form.actionUrl)) {
-                    logd("后台续登拒绝:表单 action host 不在白名单内: ${form.actionUrl}")
+                if (NativePortalPolicy.uri(form.actionUrl) == null) {
+                    logd("后台续登拒绝: 表单 action 不符合门户策略")
                     return null
                 }
 
@@ -786,24 +759,20 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     verifyUrl.contains("authserver") ||
                         verifyUrl.contains("login") ||
                         isMultiFactorChallenge(verifyPage.body)
-                logd("后台续登校验页: ${verifyPage.url}")
+                logd("后台续登已完成校验请求")
                 if (loginStillRequired) {
                     logd("后台续登校验失败，仍停留在登录页")
                     return null
                 }
 
-                val mergedCookie = mergeCookieStrings(
-                    listOf(
-                        cookieJar.entries.joinToString("; ") { (key, value) -> "$key=$value" },
-                    ),
-                ).ifBlank { null }
+                val mergedCookie = cookieJar.header(API_URL).ifBlank { null }
                 logd("后台续登结束，cookie可用=${!mergedCookie.isNullOrBlank()}")
                 mergedCookie
             } catch (t: Throwable) {
                 if (t is InvalidCredentialsException) {
                     throw t
                 }
-                Log.e(TAG, "后台续登失败", t)
+                Log.e(TAG, "后台续登失败: ${t::class.java.simpleName}")
                 null
             }
         }
@@ -897,7 +866,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             method: String = "GET",
             body: String? = null,
             referer: String? = null,
-            cookieJar: LinkedHashMap<String, String>,
+            cookieJar: NativePortalCookies,
             followRedirects: Boolean,
         ): LoginPage {
             var currentUrl = url
@@ -905,6 +874,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
             var currentBody = body
             var currentReferer = referer
             repeat(8) {
+                val hop = NativePortalPolicy.uri(currentUrl) ?: error("Blocked portal hop")
                 val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     requestMethod = currentMethod
@@ -915,10 +885,8 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     setRequestProperty("User-Agent", WEBVIEW_USER_AGENT)
                     setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    if (!currentReferer.isNullOrBlank()) {
-                        setRequestProperty("Referer", currentReferer)
-                    }
-                    val cookieHeader = cookieJar.entries.joinToString("; ") { (key, value) -> "$key=$value" }
+                    NativePortalPolicy.referer(currentReferer, hop)?.let { setRequestProperty("Referer", it) }
+                    val cookieHeader = cookieJar.header(currentUrl)
                     if (cookieHeader.isNotBlank()) {
                         setRequestProperty("Cookie", cookieHeader)
                     }
@@ -934,25 +902,16 @@ class AutoSyncScheduler : BroadcastReceiver() {
                     }
                 }
 
-                connection.headerFields["Set-Cookie"]?.forEach { raw ->
-                    val firstPart = raw.substringBefore(';').trim()
-                    val index = firstPart.indexOf('=')
-                    if (index > 0) {
-                        val key = firstPart.substring(0, index).trim()
-                        val value = firstPart.substring(index + 1).trim()
-                        if (key.isNotEmpty() && value.isNotEmpty()) {
-                            cookieJar[key] = value
-                        }
-                    }
-                }
-
                 val code = connection.responseCode
+                cookieJar.store(currentUrl, connection.headerFields.entries.flatMap { (key, values) ->
+                    if (key.equals("Set-Cookie", ignoreCase = true)) values else emptyList()
+                })
                 if (followRedirects && code in 300..399) {
                     val location = connection.getHeaderField("Location")
                     connection.disconnect()
                     if (!location.isNullOrBlank()) {
                         currentReferer = currentUrl
-                        currentUrl = resolveUrl(currentUrl, location)
+                        currentUrl = NativePortalPolicy.redirect(hop, location)?.toString() ?: error("Blocked portal redirect")
                         currentMethod = "GET"
                         currentBody = null
                         return@repeat
@@ -1043,6 +1002,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
         ): ScheduleHttpResponse {
             val requestUrl = "$API_URL?_=${System.currentTimeMillis()}"
             val connection = (URL(requestUrl).openConnection() as HttpsURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = "POST"
                 connectTimeout = 15000
                 readTimeout = 15000
@@ -1224,16 +1184,17 @@ class AutoSyncScheduler : BroadcastReceiver() {
             semester: String,
             message: String?,
             source: String,
+            target: SyncTarget,
         ) {
             Log.w(TAG, "后台续登检测到错误凭据，停止后续自动同步")
             synchronized(PREFS_WRITE_LOCK) {
+                if (!isCurrent(context, prefs, target)) return
                 prefs.edit()
                     .putBoolean(flutterKey(KEY_SYNC_INVALIDATION_FLAG, source), true)
                     .putLong(flutterKey(KEY_AUTH_GENERATION, source), authGeneration(prefs, source) + 1L)
                     .remove(flutterKey(KEY_NEXT_SYNC, source)).commit()
                 NativeCredentialStore.clear(context, source)
                 clearPersistedCookieSnapshot(context, prefs, source)
-            }
             cancel(context, source = source)
             writeState(
                 context = context,
@@ -1244,6 +1205,7 @@ class AutoSyncScheduler : BroadcastReceiver() {
                 semester = semester,
                 source = source,
             )
+            }
         }
 
         private fun persistScheduleArchive(

@@ -263,7 +263,15 @@ object ScheduleProjectionSupport {
                     )
                 }
 
-            return resolved.sortedBy { it.startSection }
+            return resolved.sortedWith(compareBy(
+                { slot -> findTime(slot.startSection, isStart = true)?.let { value ->
+                    val pieces = value.split(":")
+                    val hour = pieces.getOrNull(0)?.toIntOrNull()
+                    val minute = pieces.getOrNull(1)?.toIntOrNull()
+                    if (hour == null || minute == null) 1440 else hour * 60 + minute
+                } ?: 1440 },
+                { slot -> slot.startSection },
+            ))
         }
 
         fun buildOccurrences(now: Calendar, horizonDays: Int): List<ResolvedProjectionOccurrence> {

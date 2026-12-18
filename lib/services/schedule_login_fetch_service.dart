@@ -232,9 +232,11 @@ class ScheduleLoginFetchService {
         throw const LoginFetchException('未保存此空学期');
       }
     }
-    if (undergraduateResult != null &&
-        (courses.isNotEmpty || undergraduateResult!.hasValidTimeRows)) {
-      await provider.updateTimeConfig(undergraduateResult!.schoolTimeConfig);
+    if (undergraduateResult != null && undergraduateResult!.hasValidTimeRows) {
+      await provider.updateTimeConfig(
+        undergraduateResult!.schoolTimeConfig,
+        source: source,
+      );
     }
 
     await _syncResultService.applySuccessfulSync(

@@ -30,12 +30,25 @@ class ScheduleLoginSemesterScripts {
           return (value || '').toString().trim();
         }
 
+        function isLikelySemesterSelect(select) {
+          if (/xnxq|semester|term/i.test((select.id || '') + ' ' + (select.name || ''))) {
+            return true;
+          }
+          return Array.prototype.some.call(select.options || [], function(option) {
+            return /\\u5b66\\u5e74|\\u5b66\\u671f/.test(normalize(option.text || option.label));
+          });
+        }
+
+        var selects = Array.prototype.slice.call(document.querySelectorAll('select'));
+        var semesterSelects = selects.filter(isLikelySemesterSelect);
+        if (!semesterSelects.length) {
+          semesterSelects = selects;
+        }
+
         function collectSemesterOptions() {
           var seen = {};
           var items = [];
-          var selects = Array.prototype.slice.call(document.querySelectorAll('select'));
-
-          selects.forEach(function(select) {
+          semesterSelects.forEach(function(select) {
             var options = Array.prototype.slice.call(select.options || []);
             options.forEach(function(option) {
               var code = normalize(option.value);
@@ -71,9 +84,8 @@ class ScheduleLoginSemesterScripts {
         semesterOptions = collectSemesterOptions();
         postSemesterOptions(semesterOptions);
 
-        var selects = document.querySelectorAll('select');
-        for (var i = 0; i < selects.length; i++) {
-          var val = normalize(selects[i].value);
+        for (var i = 0; i < semesterSelects.length; i++) {
+          var val = normalize(semesterSelects[i].value);
           var isSemester = semesterOptions.some(function(option) {
             return option.code === val;
           });

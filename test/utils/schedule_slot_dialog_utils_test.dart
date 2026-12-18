@@ -68,6 +68,8 @@ void main() {
           startSection: 3,
           endSection: 4,
           type: ScheduleOverrideType.modify,
+          targetCourseId: "original",
+          sourceTeacher: "原老师",
         ),
       );
 
@@ -80,8 +82,8 @@ void main() {
 
       expect(override.id, 'existing');
       expect(override.type, ScheduleOverrideType.cancel);
-      expect(override.targetCourseId, 'course-1');
-      expect(override.sourceTeacher, '李老师');
+      expect(override.targetCourseId, 'original');
+      expect(override.sourceTeacher, '原老师');
       expect(override.sourceLocation, '教一 204');
       expect(override.dateKey, '2026-04-02');
     });

@@ -345,10 +345,14 @@ class _SchoolTimeSettingsScreenState extends State<SchoolTimeSettingsScreen> {
 
     final provider = context.read<ScheduleProvider>();
     final normalized = _normalizeClassTimes(generated);
+    final source = _editingSource;
     setState(() => _saving = true);
     try {
       await _persistGeneratorSettings();
-      await provider.updateTimeConfig(_buildTimeConfig(normalized));
+      await provider.updateTimeConfig(
+        _buildTimeConfig(normalized),
+        source: source,
+      );
       if (!mounted) return;
       setState(() => _classTimes = normalized);
       _showSnack('已生成并应用作息时间，下方可以继续微调');

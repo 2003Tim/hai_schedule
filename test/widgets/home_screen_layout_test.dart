@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/screens/home_screen.dart';
+import 'package:hai_schedule/screens/semester_management_screen.dart';
 import 'package:hai_schedule/screens/windows_desktop_shell_screen.dart';
 import 'package:hai_schedule/models/semester_option.dart';
 import 'package:hai_schedule/services/app_storage.dart';
@@ -55,11 +56,17 @@ void main() {
       expect(provider.hasSyncedAtLeastOneSemester, isFalse);
       expect(find.text('学期管理'), findsOneWidget);
       final graduateHome = tester.state(find.byType(HomeScreen));
+      await tester.ensureVisible(find.text('学期管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('学期管理'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SemesterManagementScreen), findsOneWidget);
       await AppStorage.instance.saveActiveScheduleSource(
         ScheduleSource.undergraduate,
       );
       await provider.reloadFromStorage();
       await tester.pumpAndSettle();
+      expect(find.byType(SemesterManagementScreen), findsNothing);
       expect(tester.state(find.byType(HomeScreen)), isNot(same(graduateHome)));
       expect(find.text('学期管理'), findsNothing);
     },
@@ -80,9 +87,9 @@ void main() {
       count: 0,
       lastSyncTime: DateTime(2026, 1, 5),
     );
-    // Recreate the entry point as if returning from the login import route.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _pumpHome(tester, const Size(390, 844), scheduleProvider: provider);
+    // Mirror the sync result service's notification after its durable write.
+    provider.notifyActiveSemesterSyncRecorded('20251', 0);
+    await tester.pumpAndSettle();
     expect(find.byType(HomeEmptyState), findsNothing);
     expect(find.text('本学期暂无课程'), findsOneWidget);
     expect(find.byType(ScheduleGrid), findsWidgets);
