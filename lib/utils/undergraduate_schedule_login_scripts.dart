@@ -68,7 +68,7 @@ class UndergraduateScheduleLoginScripts {
         }
 
         var title = (document.title || '').trim();
-        var notFound = /^\\s*(?:HTTP(?:\\s+Error)?\\s+)?404\\b/i;
+        var notFound = /^\\s*(?:HTTP(?:\\s+(?:Error|Status)|\\s*\\u72b6\\u6001)?\\s*)?404\\b/i;
         if (rawText.indexOf('\\u9875\\u9762\\u672a\\u627e\\u5230') >= 0 ||
             notFound.test(title) || notFound.test(bodyText)) {
           post('UNDERGRAD_NOT_FOUND');

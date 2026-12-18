@@ -27,6 +27,7 @@ class ScheduleProvider extends ChangeNotifier {
   final ScheduleOverrideRepository _overrideRepository =
       ScheduleOverrideRepository();
   final SchoolTimeRepository _schoolTimeRepository = SchoolTimeRepository();
+  final SyncRepository _syncRepository = SyncRepository();
   final ScheduleStateLoader _stateLoader = ScheduleStateLoader();
   final ScheduleDerivedOutputCoordinator _derivedOutputCoordinator =
       ScheduleDerivedOutputCoordinator();
@@ -43,6 +44,7 @@ class ScheduleProvider extends ChangeNotifier {
   List<SemesterOption> _availableSemesterOptions = const [];
   List<SemesterOption> _knownSemesterCatalog = const [];
   bool _hasSyncedAtLeastOneSemester = false;
+  bool _activeSemesterConfirmedEmpty = false;
   late final Future<void> ready = _bootstrap();
 
   int _displayDays = 7;
@@ -63,6 +65,7 @@ class ScheduleProvider extends ChangeNotifier {
       _availableSemesterOptions;
   List<SemesterOption> get knownSemesterCatalog => _knownSemesterCatalog;
   bool get hasSyncedAtLeastOneSemester => _hasSyncedAtLeastOneSemester;
+  bool get activeSemesterConfirmedEmpty => _activeSemesterConfirmedEmpty;
   bool get canManageSemesters =>
       _hasSyncedAtLeastOneSemester ||
       _knownSemesterCatalog.isNotEmpty ||
@@ -238,12 +241,13 @@ class ScheduleProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Rebuild empty-semester views after the sync record, not just courses,
-  /// has been written.
-  void notifyActiveSemesterSyncRecorded(String semesterCode) {
-    if (_currentSemesterCode == semesterCode && _courses.isEmpty) {
-      notifyListeners();
-    }
+  /// Reflect the persisted sync outcome only for the currently active term.
+  void notifyActiveSemesterSyncRecorded(String semesterCode, int count) {
+    if (_currentSemesterCode != semesterCode) return;
+    final confirmedEmpty = count == 0 && _courses.isEmpty;
+    if (_activeSemesterConfirmedEmpty == confirmedEmpty) return;
+    _activeSemesterConfirmedEmpty = confirmedEmpty;
+    notifyListeners();
   }
 
   Future<void> markHasSyncedAtLeastOneSemester() async {
@@ -255,9 +259,18 @@ class ScheduleProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateTimeConfig(SchoolTimeConfig config) async {
+  Future<void> updateTimeConfig(
+    SchoolTimeConfig config, {
+    ScheduleSource? source,
+  }) async {
+    final targetSource =
+        source ?? await _scheduleRepository.captureActiveScheduleSource();
+    await _schoolTimeRepository.save(config, source: targetSource);
+    if (await _scheduleRepository.captureActiveScheduleSource() !=
+        targetSource) {
+      return;
+    }
     _timeConfig = config;
-    await _schoolTimeRepository.save(config);
     _invalidateDisplaySlotCache();
     await _syncDerivedOutputs(forceReminderRebuild: true);
     notifyListeners();
@@ -424,6 +437,9 @@ class ScheduleProvider extends ChangeNotifier {
     if (resolvedSemester != _currentSemesterCode) {
       _overrides = await _overrideRepository.load(resolvedSemester);
     }
+    if (resolvedSemester != _currentSemesterCode || courses.isNotEmpty) {
+      _activeSemesterConfirmedEmpty = false;
+    }
     _courses = courses;
     _applySemesterContext(
       resolvedSemester,
@@ -459,7 +475,13 @@ class ScheduleProvider extends ChangeNotifier {
 
   Future<void> _restorePersistedState() async {
     final state = await _stateLoader.load();
+    final semesterCode = state.currentSemesterCode;
+    final emptyRecord =
+        state.courses.isEmpty && semesterCode != null
+            ? await _syncRepository.loadSemesterSyncRecord(semesterCode)
+            : null;
     _applyLoadedState(state);
+    _activeSemesterConfirmedEmpty = emptyRecord?.count == 0;
     await _revalidateOverridesForSemester(state.currentSemesterCode);
     _invalidateDisplaySlotCache();
     await _syncDerivedOutputs(forceReminderRebuild: true);

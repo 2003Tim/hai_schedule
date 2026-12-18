@@ -72,9 +72,9 @@ void main() {
       count: 0,
       lastSyncTime: DateTime(2026, 1, 5),
     );
-    // Recreate the entry point as if returning from the login import route.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _pumpHome(tester, const Size(390, 844), scheduleProvider: provider);
+    // Mirror the sync result service's notification after its durable write.
+    provider.notifyActiveSemesterSyncRecorded('20251', 0);
+    await tester.pumpAndSettle();
     expect(find.byType(HomeEmptyState), findsNothing);
     expect(find.text('本学期暂无课程'), findsOneWidget);
     expect(find.byType(ScheduleGrid), findsWidgets);

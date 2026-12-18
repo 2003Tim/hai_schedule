@@ -158,8 +158,8 @@ class SchoolTimeRepository {
 
   Future<SchoolTimeConfig> load() => _storage.loadSchoolTimeConfig();
 
-  Future<void> save(SchoolTimeConfig config) =>
-      _storage.saveSchoolTimeConfig(config);
+  Future<void> save(SchoolTimeConfig config, {ScheduleSource? source}) =>
+      _storage.saveSchoolTimeConfig(config, source: source);
 
   Future<SchoolTimeGeneratorSettings> loadGeneratorSettings() =>
       _storage.loadSchoolTimeGeneratorSettings();

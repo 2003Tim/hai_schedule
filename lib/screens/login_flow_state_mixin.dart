@@ -40,6 +40,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   bool _isInteractingWithDialog = false;
   bool _rememberPassword = false;
   bool _suspendLoginAutomation = false;
+  bool _accountSessionBlocked = false;
   bool _awaitingSecurityVerification = false;
   bool _awaitingManualWebLogin = false;
   bool _verificationRedirecting = false;
@@ -117,21 +118,33 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   Future<void> _cleanupTemporarySession() =>
       _temporaryCleanup ??= _clearTemporaryWebviewSession();
 
-  Future<void> _clearTemporaryWebviewSession() async {
+  Future<void> _markCleanupPendingBestEffort() async {
     try {
       await WebviewSessionCleanup.markPending();
-      try {
-        await _webviewAdapter.stopLoading();
-      } catch (_) {
-        // Still clear cookies if the browser has stopped on its own.
-      }
-      await _webviewAdapter.clearSession();
-      await WebviewSessionCleanup.markComplete();
     } catch (_) {
-      // A failed native clear keeps the marker set, so the next login cannot
-      // navigate until cleanup succeeds.
+      debugPrint('无法写入教务会话待清理标记。');
+    }
+  }
+
+  Future<void> _clearTemporaryWebviewSession() async {
+    // A preferences failure must not prevent clearing the actual WebView.
+    await _markCleanupPendingBestEffort();
+    try {
+      await _webviewAdapter.stopLoading();
+    } catch (_) {
+      // Still clear cookies if stopping navigation fails.
+    }
+    try {
+      await _webviewAdapter.clearSession();
+    } catch (_) {
       _temporaryCleanup = null;
       debugPrint('临时教务会话清理失败，下次打开登录页将重试。');
+      return;
+    }
+    try {
+      await WebviewSessionCleanup.markComplete();
+    } catch (_) {
+      debugPrint('临时教务会话已清理，但无法更新待清理标记。');
     }
   }
 
@@ -160,15 +173,18 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     _credentialEditorOpened = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      await _resetLoginSession(autofillAfterReload: false);
-      if (!mounted) return;
+      if (!await _resetLoginSession() || !mounted) return;
       await _openCredentialEditor(force: force);
     });
   }
 
   Future<void> _initWebview() async {
     try {
+      final credential = await _initialCredential;
       final needsCleanup = await WebviewSessionCleanup.isPending();
+      if (!mounted || _disposingLoginFlow) return;
+      final temporary = credential == null;
+      if (temporary) await WebviewSessionCleanup.markPending();
       if (!mounted || _disposingLoginFlow) return;
       await _webviewAdapter.start(
         targetUrl: loginFetchService.resolvedInitialUrl,
@@ -181,7 +197,9 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
           setState(() => _statusText = message);
         },
       );
-      if (needsCleanup) await WebviewSessionCleanup.markComplete();
+      if (needsCleanup && !temporary) {
+        await WebviewSessionCleanup.markComplete();
+      }
 
       if (!mounted || _disposingLoginFlow) return;
       setState(() {
@@ -200,7 +218,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   void _onUrlChanged(String url) {
     if (!mounted || _disposingLoginFlow) return;
     _currentUrl = url;
-    if (_isFetching) return;
+    if (_accountSessionBlocked || _isFetching) return;
 
     if (loginFetchService.isLoginUrl(url) && mounted) {
       unawaited(_installManualLoginObserver());
@@ -268,6 +286,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       _awaitingSecurityVerification || _awaitingManualWebLogin;
 
   void _scheduleAutofillBurst() {
+    if (_accountSessionBlocked) return;
     if (_isInteractingWithDialog ||
         _activeCredential == null ||
         _autofillController.loopActive) {
@@ -665,6 +684,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   Future<void> _autofillSavedCredential({required bool autoSubmit}) async {
+    if (_accountSessionBlocked) return;
     final credential = _activeCredential;
     if (_isInteractingWithDialog) {
       return;
@@ -683,7 +703,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
           enableTrustOption: _rememberPassword,
         ),
       );
-      if (mounted) {
+      if (mounted && !_accountSessionBlocked) {
         if (!_awaitingVerificationContinuation) {
           setState(() {
             _suspendLoginAutomation = false;
@@ -764,20 +784,26 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     ).showSnackBar(const SnackBar(content: Text('检测到登录报错，已停止自动尝试，请核对账密')));
   }
 
-  Future<void> _resetLoginSession({bool autofillAfterReload = true}) async {
-    if (!_isWebviewReady) return;
+  Future<bool> _resetLoginSession() async {
+    if (!_isWebviewReady || !mounted) return false;
     _stopVerificationWait(clearAwaiting: true);
-    _autofillController.stop();
+    _autofillController.stop(clearPending: true);
+    setState(() {
+      _suspendLoginAutomation = true;
+      _accountSessionBlocked = true;
+    });
+    await _markCleanupPendingBestEffort();
     try {
       await _webviewAdapter.clearSession();
-      await WebviewSessionCleanup.markComplete();
+      if (_rememberPassword) await WebviewSessionCleanup.markComplete();
     } catch (_) {
-      await WebviewSessionCleanup.markPending();
-      if (mounted) setState(() => _statusText = '会话清理失败，请退出登录页后重试。');
-      return;
+      if (mounted) {
+        setState(() => _statusText = '会话清理失败，请退出登录页后重试。');
+      }
+      return false;
     }
 
-    if (!mounted) return;
+    if (!mounted) return false;
     setState(() {
       _isFetching = false;
       _awaitingSecurityVerification = false;
@@ -786,13 +812,14 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     });
 
     try {
+      _temporaryCleanup = null;
       await _webviewAdapter.loadTargetUrl(loginFetchService.resolvedInitialUrl);
-      if (autofillAfterReload) {
-        await Future.delayed(const Duration(milliseconds: 600));
-        _scheduleAutofillBurst();
-      }
+      if (!mounted) return false;
+      _accountSessionBlocked = false;
+      return true;
     } catch (_) {
-      // Ignore reload failures here; the user can still retry manually.
+      if (mounted) setState(() => _statusText = '无法重新打开登录页面，请重试。');
+      return false;
     }
   }
 
@@ -809,8 +836,9 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       _statusText = LoginFlowText.savedCredentialCleared;
     });
     _autofillController.stop(clearPending: true);
-    await _resetLoginSession(autofillAfterReload: false);
-    if (!mounted || !showToast) return;
+    if (!await _resetLoginSession() || !mounted) return;
+    setState(() => _suspendLoginAutomation = false);
+    if (!showToast) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text(LoginFlowText.savedCredentialClearedToast)),
     );
@@ -837,6 +865,18 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       username: username,
       password: password,
     );
+    _autofillController.stop(clearPending: true);
+    setState(() {
+      _suspendLoginAutomation = true;
+      _accountSessionBlocked = true;
+    });
+    try {
+      await WebviewSessionCleanup.markPending();
+    } catch (_) {
+      if (mounted) setState(() => _statusText = '无法记录待清理会话，请重试。');
+      return;
+    }
+    if (!mounted) return;
     if (result.rememberPassword) {
       await AuthCredentialsService.instance.save(
         username: username,
@@ -851,18 +891,18 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       _savedCredential = result.rememberPassword ? credential : null;
       _activeCredential = credential;
       _rememberPassword = result.rememberPassword;
-      _autofillController.setPending(true);
       _awaitingSecurityVerification = false;
       _awaitingManualWebLogin = false;
-      _suspendLoginAutomation = false;
       _statusText =
           result.rememberPassword
               ? LoginFlowText.switchingSavedCredentialSession
               : LoginFlowText.temporaryCredentialLogin;
     });
-    await _resetLoginSession(autofillAfterReload: false);
-    if (!mounted) return;
+    if (!await _resetLoginSession() || !mounted) return;
+    setState(() => _suspendLoginAutomation = false);
+    _autofillController.setPending(true);
     await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (!mounted || _suspendLoginAutomation) return;
     await _autofillSavedCredential(autoSubmit: true);
     _scheduleAutofillBurst();
     if (!mounted) return;
@@ -880,7 +920,10 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   Future<void> _autoFetch({bool skipWarmup = false}) async {
-    if (_isFetching || _isInteractingWithDialog || _waitingForSemesterChoice) {
+    if (_accountSessionBlocked ||
+        _isFetching ||
+        _isInteractingWithDialog ||
+        _waitingForSemesterChoice) {
       return;
     }
     _detectedSemesterOptions = const [];
@@ -1032,7 +1075,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   void _handleMessage(String message) {
-    if (!mounted || _disposingLoginFlow) return;
+    if (!mounted || _disposingLoginFlow || _accountSessionBlocked) return;
     _loginFlowCoordinator.handleBridgeMessage(
       message: message,
       chunkState: _chunkState,

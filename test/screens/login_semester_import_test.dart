@@ -185,6 +185,7 @@ void main() {
     );
     await tester.tap(find.text('打开临时登录'));
     await tester.pumpAndSettle();
+    expect(await WebviewSessionCleanup.isPending(), isTrue);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(adapter.clearCalls, 1);
@@ -195,8 +196,50 @@ void main() {
     await tester.tap(find.text('打开临时登录'));
     await tester.pumpAndSettle();
     expect(adapter.startClearSession, isTrue);
-    expect(await WebviewSessionCleanup.isPending(), isFalse);
+    expect(await WebviewSessionCleanup.isPending(), isTrue);
   });
+
+  for (final fail in [true, false]) {
+    testWidgets(
+      'account reset preserves temporary marker, failure blocks autofill: $fail',
+      (tester) async {
+        final provider = ScheduleProvider();
+        await provider.ready;
+        final adapter = _FakeWebview(ScheduleSource.graduate)..failClear = fail;
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: provider,
+            child: MaterialApp(home: _LoginHarness(adapter)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(await WebviewSessionCleanup.isPending(), isTrue);
+        await tester.tap(find.byTooltip('输入账号').hitTestable().first);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).at(0), 'fixture-user');
+        await tester.enterText(
+          find.byType(TextField).at(1),
+          'fixture-password',
+        );
+        await tester.tap(find.text('登录并同步'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 1));
+        expect(await WebviewSessionCleanup.isPending(), isTrue);
+        expect(adapter.clearCalls, 1);
+        expect(adapter.reloadCalls, fail ? 0 : 1);
+        if (fail) {
+          expect(find.textContaining('会话清理失败'), findsOneWidget);
+          expect(find.byType(SnackBar), findsNothing);
+          expect(adapter.injectedCredentialScripts, 0);
+          adapter.onMessage('AUTOFILL_STATUS:UNDERGRAD_SCHEDULE_READY');
+          await tester.pump(const Duration(seconds: 3));
+          expect(adapter.detects, isEmpty);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
 }
 
 class _LoginHarness extends StatefulWidget {
@@ -247,6 +290,8 @@ class _FakeWebview implements LoginWebviewAdapter {
   final fetches = <String>[];
   final fetchIds = <String>[];
   int clearCalls = 0;
+  int reloadCalls = 0;
+  int injectedCredentialScripts = 0;
   bool disposed = false;
   bool failClear = false;
   bool? startClearSession;
@@ -270,6 +315,7 @@ class _FakeWebview implements LoginWebviewAdapter {
 
   @override
   Future<void> executeScript(String script) async {
+    if (script.contains('fixture-password')) injectedCredentialScripts++;
     final match = RegExp(r'var requestId = "([^"]+)"').firstMatch(script);
     if (match == null) return;
     final id = match.group(1)!;
@@ -322,7 +368,10 @@ class _FakeWebview implements LoginWebviewAdapter {
   }
 
   @override
-  Future<void> loadTargetUrl(String targetUrl) async {}
+  Future<void> loadTargetUrl(String targetUrl) async {
+    reloadCalls++;
+  }
+
   @override
   Future<void> stopLoading() async {}
   @override

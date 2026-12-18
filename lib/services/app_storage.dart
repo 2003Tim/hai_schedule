@@ -345,6 +345,15 @@ class AppStorage {
     final records = AppStorageCodec.decodeSemesterSyncRecordMap(
       prefs.getString(semesterSyncRecordsKey),
     );
+    if (records.isEmpty) {
+      final legacySemester =
+          prefs.getString(_keyForPrefs(prefs, _lastStateSemesterCodeKey)) ??
+          _readActiveSemesterCode(prefs);
+      if (legacySemester != null && legacySemester != semesterCode) {
+        final legacyRecord = _readSemesterSyncRecord(prefs, legacySemester);
+        if (legacyRecord != null) records[legacySemester] = legacyRecord;
+      }
+    }
     records[semesterCode] = SemesterSyncRecord(
       count: count,
       lastSyncTime: lastSyncTime,
@@ -506,10 +515,16 @@ class AppStorage {
     );
   }
 
-  Future<void> saveSchoolTimeConfig(SchoolTimeConfig config) async {
+  Future<void> saveSchoolTimeConfig(
+    SchoolTimeConfig config, {
+    ScheduleSource? source,
+  }) async {
     final prefs = await _prefs;
     await prefs.setString(
-      _keyForPrefs(prefs, _schoolTimeConfigKey),
+      _sourceScopedKey(
+        _schoolTimeConfigKey,
+        source ?? _readActiveScheduleSource(prefs),
+      ),
       json.encode(config.toJson()),
     );
   }

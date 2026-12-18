@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:hai_schedule/models/schedule_override.dart';
 import 'package:hai_schedule/models/schedule_source.dart';
-import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
@@ -342,30 +342,20 @@ class HomeScheduleBody extends StatelessWidget {
             );
     if (provider.courses.isNotEmpty) return schedule;
 
-    final emptyState = HomeEmptyState(
-      onLoginFetch: onLoginFetch,
-      selectedSource: selectedSource,
-      onSourceChanged: onSourceChanged,
+    if (!provider.activeSemesterConfirmedEmpty) {
+      return HomeEmptyState(
+        onLoginFetch: onLoginFetch,
+        selectedSource: selectedSource,
+        onSourceChanged: onSourceChanged,
+      );
+    }
+    final hasTemporaryClasses = provider.overrides.any(
+      (item) =>
+          item.type == ScheduleOverrideType.add &&
+          item.status == ScheduleOverrideStatus.normal,
     );
-    final semester = provider.currentSemesterCode;
-    if (semester == null || semester.isEmpty) return emptyState;
-
-    return FutureBuilder<bool>(
-      key: ValueKey((selectedSource, semester)),
-      future: AppStorage.instance
-          .loadSemesterSyncRecord(semester)
-          .then((record) => record?.count == 0),
-      builder: (context, snapshot) {
-        if (snapshot.data != true) {
-          return snapshot.connectionState == ConnectionState.waiting
-              ? const SizedBox.shrink()
-              : emptyState;
-        }
-        return Column(
-          children: [const Text('本学期暂无课程'), Expanded(child: schedule)],
-        );
-      },
-    );
+    if (hasTemporaryClasses) return schedule;
+    return Column(children: [const Text('本学期暂无课程'), Expanded(child: schedule)]);
   }
 }
 
