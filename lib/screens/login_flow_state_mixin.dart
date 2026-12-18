@@ -117,6 +117,10 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
         onMessage: _handleMessage,
         onUrlChanged: _onUrlChanged,
         normalizeNavigationUrl: loginFetchService.normalizeNavigationUrl,
+        onLoadError: (message) {
+          if (!mounted) return;
+          setState(() => _statusText = message);
+        },
       );
 
       if (!mounted) return;
