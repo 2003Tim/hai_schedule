@@ -76,6 +76,7 @@ class ScheduleSyncResultService {
         count: courses.length,
         lastSyncTime: now,
       );
+      provider.notifyActiveSemesterSyncRecorded(resolvedSemesterCode);
     }
     await _syncRepository.saveStatus(
       lastFetchTime: now,

@@ -210,6 +210,7 @@ class LoginFetchCoordinator {
     List<SemesterOption> semesterOptions = const <SemesterOption>[],
     required bool persistLoginSession,
     Future<bool> Function(String semester)? confirmEmpty,
+    Future<void> Function()? beforeComplete,
     required ValueChanged<LoginFetchUiStateUpdate> applyState,
   }) async {
     try {
@@ -222,6 +223,8 @@ class LoginFetchCoordinator {
         confirmEmpty: confirmEmpty,
       );
 
+      if (!context.mounted) return;
+      await beforeComplete?.call();
       if (!context.mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);

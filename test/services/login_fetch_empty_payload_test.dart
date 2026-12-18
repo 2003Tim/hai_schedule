@@ -26,6 +26,18 @@ void main() {
     }
   });
 
+  test('numeric zero is accepted without relaxing empty-result checks', () {
+    const empty = '{"code":0,"datas":{"schedule":{"rows":[]}}}';
+    expect(
+      LoginFetchPayloadParser.parseCourses(empty, allowEmpty: true),
+      isEmpty,
+    );
+    expect(
+      () => LoginFetchPayloadParser.parseCourses(empty),
+      throwsA(isA<LoginFetchException>()),
+    );
+  });
+
   test('undergraduate does not mistake missing timetable for no courses', () {
     List<Object> parse(String html, {bool allowEmpty = true}) =>
         LoginFetchPayloadParser.parseCourses(

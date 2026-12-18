@@ -71,19 +71,19 @@ class ScheduleLoginSemesterScripts {
         semesterOptions = collectSemesterOptions();
         postSemesterOptions(semesterOptions);
 
-        if (semesterOptions.length > 0) {
-          semester = semesterOptions[0].code || '';
-        }
-
         var selects = document.querySelectorAll('select');
         for (var i = 0; i < selects.length; i++) {
           var val = normalize(selects[i].value);
-          if (val && /^\\d{4,5}\$/.test(val)) {
-            if (!semester) {
-              semester = val;
-            }
+          var isSemester = semesterOptions.some(function(option) {
+            return option.code === val;
+          });
+          if (isSemester && /^20\\d{2}[12]\$/.test(val)) {
+            semester = val;
             break;
           }
+        }
+        if (!semester && semesterOptions.length > 0) {
+          semester = semesterOptions[0].code || '';
         }
 
         if (!semester) {
@@ -193,7 +193,7 @@ class ScheduleLoginSemesterScripts {
 
               try {
                 var pageRoot = JSON.parse(xhr.responseText);
-                if (String(pageRoot.code || '') !== '0') {
+                if (String(pageRoot.code) !== '0') {
                   if (pageNumber === 1) {
                     postPayload(xhr.responseText);
                   } else {

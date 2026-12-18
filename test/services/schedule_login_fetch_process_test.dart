@@ -65,6 +65,57 @@ void main() {
   });
 
   testWidgets(
+    'undergraduate rejects a mismatched timetable without saving it',
+    (tester) async {
+      final provider = ScheduleProvider();
+      await provider.ready;
+      final service = ScheduleLoginFetchService(
+        source: ScheduleSource.undergraduate,
+      );
+      late BuildContext capturedContext;
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: provider,
+          child: Builder(
+            builder: (context) {
+              capturedContext = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      var asked = false;
+      const emptyHtml =
+          '<select id="xnxq01id"><option selected value="2025-2026-2">'
+          '第二学期</option></select><table id="timetable"></table>';
+      await expectLater(
+        service.processScheduleJson(
+          context: capturedContext,
+          jsonStr: emptyHtml,
+          semester: '20251',
+          confirmEmpty: (_) async {
+            asked = true;
+            return true;
+          },
+        ),
+        throwsA(isA<LoginFetchException>()),
+      );
+      expect(asked, isFalse);
+      expect(provider.availableSemesterCodes, isEmpty);
+
+      final priorName = provider.timeConfig.name;
+      await service.processScheduleJson(
+        context: capturedContext,
+        jsonStr: emptyHtml,
+        semester: '20252',
+        confirmEmpty: (_) async => true,
+      );
+      expect(provider.timeConfig.name, priorName);
+      expect(provider.availableSemesterCodes, contains('20252'));
+    },
+  );
+
+  testWidgets(
     'processScheduleJson merges fetched semester catalog before completion',
     (tester) async {
       final provider = ScheduleProvider();

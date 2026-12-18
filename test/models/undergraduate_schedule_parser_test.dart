@@ -60,6 +60,25 @@ void main() {
       expect(slot.weekRanges.single.end, 11);
     });
 
+    test('recognizes odd and even full-width suffixes after 周', () {
+      for (final marker in ['单', '双']) {
+        final result = UndergraduateScheduleParser.parseHtml(
+          _sampleHtml.replaceAll('10-11(周)', '1-8周（$marker）'),
+        );
+        expect(result.hasValidTimeRows, isTrue);
+        expect(
+          result.courses.single.slots.single.getAllActiveWeeks(),
+          marker == '单' ? [1, 3, 5, 7] : [2, 4, 6, 8],
+        );
+      }
+      expect(
+        UndergraduateScheduleParser.parseHtml(
+          '<table id="timetable"></table>',
+        ).hasValidTimeRows,
+        isFalse,
+      );
+    });
+
     test('merges course blocks sharing the same notice id across slots', () {
       final result = UndergraduateScheduleParser.parseHtml(_mergedHtml);
 

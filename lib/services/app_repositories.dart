@@ -1,3 +1,4 @@
+import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/models/course.dart';
 import 'package:hai_schedule/models/semester_option.dart';
 import 'package:hai_schedule/models/schedule_override.dart';
@@ -67,11 +68,16 @@ class ScheduleRepository {
   Future<void> saveKnownSemesterOptions(List<SemesterOption> options) =>
       _storage.saveKnownSemesterOptions(options);
 
-  Future<List<SemesterOption>> loadSemesterCatalog() =>
-      _storage.loadSemesterCatalog();
+  Future<ScheduleSource> captureActiveScheduleSource() =>
+      _storage.captureActiveScheduleSource();
 
-  Future<void> saveSemesterCatalog(List<SemesterOption> options) =>
-      _storage.saveSemesterCatalog(options);
+  Future<List<SemesterOption>> loadSemesterCatalog({ScheduleSource? source}) =>
+      _storage.loadSemesterCatalog(source: source);
+
+  Future<void> saveSemesterCatalog(
+    List<SemesterOption> options, {
+    ScheduleSource? source,
+  }) => _storage.saveSemesterCatalog(options, source: source);
 
   Future<bool> loadHasSyncedAtLeastOneSemester() =>
       _storage.loadHasSyncedAtLeastOneSemester();

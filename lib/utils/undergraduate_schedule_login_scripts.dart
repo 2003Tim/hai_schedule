@@ -31,6 +31,14 @@ class UndergraduateScheduleLoginScripts {
           '\\u5bc6\\u7801\\u9519\\u8bef'
         ];
 
+        var hasSchedule =
+            !!document.querySelector('#xnxq01id') &&
+            !!document.querySelector('#timetable');
+        if (hasSchedule) {
+          post('UNDERGRAD_SCHEDULE_READY');
+          return;
+        }
+
         function findLoginFailureText() {
           for (var i = 0; i < loginFailureKeywords.length; i++) {
             if (rawText.indexOf(loginFailureKeywords[i]) >= 0) {
@@ -49,20 +57,6 @@ class UndergraduateScheduleLoginScripts {
           return;
         }
 
-        if (rawText.indexOf('\\u9875\\u9762\\u672a\\u627e\\u5230') >= 0 ||
-            rawText.toLowerCase().indexOf('404') >= 0) {
-          post('UNDERGRAD_NOT_FOUND');
-          return;
-        }
-
-        var hasSchedule =
-            !!document.querySelector('#xnxq01id') &&
-            !!document.querySelector('#timetable');
-        if (hasSchedule) {
-          post('UNDERGRAD_SCHEDULE_READY');
-          return;
-        }
-
         var hasLoginForm =
             !!document.querySelector('#loginForm') &&
             !!document.querySelector('#userAccount') &&
@@ -70,6 +64,14 @@ class UndergraduateScheduleLoginScripts {
             !!document.querySelector('#RANDOMCODE');
         if (hasLoginForm) {
           post('UNDERGRAD_LOGIN_PAGE');
+          return;
+        }
+
+        var title = (document.title || '').trim();
+        var notFound = /^\\s*(?:HTTP(?:\\s+Error)?\\s+)?404\\b/i;
+        if (rawText.indexOf('\\u9875\\u9762\\u672a\\u627e\\u5230') >= 0 ||
+            notFound.test(title) || notFound.test(bodyText)) {
+          post('UNDERGRAD_NOT_FOUND');
           return;
         }
 

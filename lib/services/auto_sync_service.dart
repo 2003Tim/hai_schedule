@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import 'package:hai_schedule/models/auto_sync_models.dart';
 import 'package:hai_schedule/models/course.dart';
@@ -19,6 +20,7 @@ import 'package:hai_schedule/services/invalid_credentials_exception.dart';
 import 'package:hai_schedule/services/login_expired_exception.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/services/schedule_sync_result_service.dart';
+import 'package:hai_schedule/services/webview_session_cleanup.dart';
 
 export '../models/auto_sync_models.dart';
 
@@ -130,6 +132,11 @@ class AutoSyncService {
   }
 
   static Future<void> handleCredentialCleared() async {
+    // WebView2 needs a live controller. Force cleanup before the next
+    // navigation even when the credentials were cleared outside login.
+    if (AppPlatform.instance.isWindows || AppPlatform.instance.isIOS) {
+      await WebviewSessionCleanup.markPending();
+    }
     final source = await AppStorage.instance.loadActiveScheduleSource();
     await AppStorage.instance.setSyncInvalidationFlag(true);
     await _cancelBackgroundSync();
@@ -619,6 +626,10 @@ class AutoSyncService {
   }
 
   static Future<void> _clearLiveWebViewCookies({bool strict = false}) async {
+    if (AppPlatform.instance.isIOS) {
+      await WebViewCookieManager().clearCookies();
+      return;
+    }
     if (!_isAndroid) return;
     try {
       await _channel.invokeMethod<void>('clearCookies');

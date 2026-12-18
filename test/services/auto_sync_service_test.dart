@@ -7,6 +7,7 @@ import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/auth_credentials_service.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
+import 'package:hai_schedule/services/webview_session_cleanup.dart';
 
 import '../test_helpers/secure_storage_mock.dart';
 
@@ -130,6 +131,19 @@ void main() {
       expect(SecureStorageMock.read('portal_username'), isNull);
       expect(SecureStorageMock.read('portal_password'), isNull);
       expect(SecureStorageMock.read('last_auto_sync_cookie'), isNull);
+    },
+  );
+
+  test(
+    'Windows credential clear requests cleanup on the next opening',
+    () async {
+      AutoSyncService.debugForceAndroid = null;
+      AuthCredentialsService.debugForceAndroid = null;
+      AppStorage.debugForceAndroid = null;
+      AppPlatform.debugOverride = const FakeAppPlatform(windows: true);
+      await AutoSyncService.handleCredentialCleared();
+      expect(await WebviewSessionCleanup.isPending(), isTrue);
+      expect(channelCalls, isNot(contains('clearCookies')));
     },
   );
 

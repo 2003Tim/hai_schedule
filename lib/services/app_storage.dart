@@ -88,9 +88,13 @@ class AppStorage {
       AppStorageSchema.reminderExactAlarmEnabledKey;
 
   Future<SharedPreferences>? _prefsFuture;
+  SharedPreferences? _loadedPrefs;
 
   Future<SharedPreferences> get _prefs =>
-      _prefsFuture ??= SharedPreferences.getInstance();
+      _prefsFuture ??= SharedPreferences.getInstance().then((prefs) {
+        _loadedPrefs = prefs;
+        return prefs;
+      });
 
   static bool get _isAndroid =>
       debugForceAndroid ?? AppPlatform.instance.isAndroid;
@@ -106,6 +110,14 @@ class AppStorage {
 
   void resetForTesting() {
     _prefsFuture = null;
+    _loadedPrefs = null;
+  }
+
+  Future<ScheduleSource> captureActiveScheduleSource() {
+    final prefs = _loadedPrefs;
+    return prefs == null
+        ? loadActiveScheduleSource()
+        : Future.value(_readActiveScheduleSource(prefs));
   }
 
   Future<ScheduleSource> loadActiveScheduleSource() async {
@@ -209,9 +221,14 @@ class AppStorage {
     return codes;
   }
 
-  Future<List<SemesterOption>> loadSemesterCatalog() async {
+  Future<List<SemesterOption>> loadSemesterCatalog({
+    ScheduleSource? source,
+  }) async {
     final prefs = await _reloadedPrefs();
-    final semesterCatalogKey = _keyForPrefs(prefs, _semesterCatalogKey);
+    final semesterCatalogKey = _sourceScopedKey(
+      _semesterCatalogKey,
+      source ?? _readActiveScheduleSource(prefs),
+    );
     final rawItems = prefs.getStringList(semesterCatalogKey);
     if (rawItems != null) {
       try {
@@ -240,9 +257,15 @@ class AppStorage {
   Future<List<SemesterOption>> loadKnownSemesterOptions() =>
       loadSemesterCatalog();
 
-  Future<void> saveSemesterCatalog(List<SemesterOption> options) async {
+  Future<void> saveSemesterCatalog(
+    List<SemesterOption> options, {
+    ScheduleSource? source,
+  }) async {
     final prefs = await _prefs;
-    final semesterCatalogKey = _keyForPrefs(prefs, _semesterCatalogKey);
+    final semesterCatalogKey = _sourceScopedKey(
+      _semesterCatalogKey,
+      source ?? _readActiveScheduleSource(prefs),
+    );
     final encodedItems = options
         .where((item) => item.isValid)
         .map((item) => json.encode(item.toJson()))
@@ -309,12 +332,7 @@ class AppStorage {
     String semesterCode,
   ) async {
     final prefs = await _reloadedPrefs();
-    await _migrateLegacySemesterSyncRecord(prefs, semesterCode: semesterCode);
-    final semesterSyncRecordsKey = _keyForPrefs(prefs, _semesterSyncRecordsKey);
-    final records = AppStorageCodec.decodeSemesterSyncRecordMap(
-      prefs.getString(semesterSyncRecordsKey),
-    );
-    return records[semesterCode];
+    return _readSemesterSyncRecord(prefs, semesterCode);
   }
 
   Future<void> saveSemesterSyncRecord({
@@ -540,7 +558,6 @@ class AppStorage {
     String? semesterCode,
   }) async {
     final prefs = await _reloadedPrefs();
-    final semesterSyncRecordsKey = _keyForPrefs(prefs, _semesterSyncRecordsKey);
     final lastStateSemesterCodeKey = _keyForPrefs(
       prefs,
       _lastStateSemesterCodeKey,
@@ -549,17 +566,7 @@ class AppStorage {
         semesterCode?.trim().isNotEmpty == true
             ? semesterCode!.trim()
             : _readActiveSemesterCode(prefs);
-    await _migrateLegacySemesterSyncRecord(
-      prefs,
-      semesterCode: resolvedSemester,
-    );
-
-    final semesterSyncRecord =
-        resolvedSemester == null || resolvedSemester.isEmpty
-            ? null
-            : AppStorageCodec.decodeSemesterSyncRecordMap(
-              prefs.getString(semesterSyncRecordsKey),
-            )[resolvedSemester];
+    final semesterSyncRecord = _readSemesterSyncRecord(prefs, resolvedSemester);
     final stateSemesterCode = prefs.getString(lastStateSemesterCodeKey);
     final stateMatchesActive =
         resolvedSemester != null &&
@@ -990,55 +997,51 @@ class AppStorage {
     );
   }
 
-  Future<void> _migrateLegacySemesterSyncRecord(
-    SharedPreferences prefs, {
+  SemesterSyncRecord? _readSemesterSyncRecord(
+    SharedPreferences prefs,
     String? semesterCode,
-  }) async {
-    final resolvedSemester = semesterCode ?? _readActiveSemesterCode(prefs);
-    if (resolvedSemester == null || resolvedSemester.isEmpty) {
-      return;
-    }
-    final semesterSyncRecordsKey = _keyForPrefs(prefs, _semesterSyncRecordsKey);
-    final lastFetchTimeKey = _keyForPrefs(prefs, _lastFetchTimeKey);
-    final coursesKey = _keyForPrefs(prefs, _coursesKey);
-    final lastStateSemesterCodeKey = _keyForPrefs(
-      prefs,
-      _lastStateSemesterCodeKey,
-    );
-
+  ) {
+    if (semesterCode == null || semesterCode.trim().isEmpty) return null;
     final records = AppStorageCodec.decodeSemesterSyncRecordMap(
-      prefs.getString(semesterSyncRecordsKey),
+      prefs.getString(_keyForPrefs(prefs, _semesterSyncRecordsKey)),
     );
-    if (records.containsKey(resolvedSemester)) {
-      return;
-    }
+    if (records.isNotEmpty) return records[semesterCode];
 
-    final lastFetchTime = AppStorageCodec.readTime(
-      prefs.getString(lastFetchTimeKey),
+    // Legacy metadata has a single timestamp. Never assign it to another
+    // archive or persist anything on a read path.
+    final attributedSemester = prefs.getString(
+      _keyForPrefs(prefs, _lastStateSemesterCodeKey),
     );
-    if (lastFetchTime == null) {
-      return;
+    final archive = AppStorageCodec.decodeScheduleArchiveMap(
+      prefs.getString(_keyForPrefs(prefs, _scheduleArchiveKey)),
+    );
+    if (attributedSemester != null) {
+      if (attributedSemester != semesterCode ||
+          prefs.getString(_keyForPrefs(prefs, _lastStateKey)) != 'success') {
+        return null;
+      }
+    } else if (archive.isNotEmpty ||
+        _readActiveSemesterCode(prefs) != semesterCode) {
+      return null;
     }
-
-    final archive = await _loadScheduleArchiveMapFromPrefs(prefs);
     final storedSemester = AppStorageCodec.readSemesterArchive(
       archive,
-      resolvedSemester,
+      semesterCode,
     );
     final count =
         storedSemester?.courses.length ??
-        AppStorageCodec.decodeGlobalCourseMirror(
-          prefs.getStringList(coursesKey),
-        ).length;
-    records[resolvedSemester] = SemesterSyncRecord(
-      count: count,
-      lastSyncTime: lastFetchTime,
+        (_readActiveSemesterCode(prefs) == semesterCode
+            ? AppStorageCodec.decodeGlobalCourseMirror(
+              prefs.getStringList(_keyForPrefs(prefs, _coursesKey)),
+            ).length
+            : 0);
+    if (count == 0) return null;
+    final timestamp = AppStorageCodec.readTime(
+      prefs.getString(_keyForPrefs(prefs, _lastFetchTimeKey)),
     );
-    await prefs.setString(
-      semesterSyncRecordsKey,
-      AppStorageCodec.encodeSemesterSyncRecordMap(records),
-    );
-    await prefs.setString(lastStateSemesterCodeKey, resolvedSemester);
+    return timestamp == null
+        ? null
+        : SemesterSyncRecord(count: count, lastSyncTime: timestamp);
   }
 
   Future<bool> _migrateHasSyncedAtLeastOneSemester(

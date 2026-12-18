@@ -23,7 +23,7 @@ class LoginFetchPayloadParser {
 
     final data = json.decode(jsonStr) as Map<String, dynamic>;
 
-    if (data['code'] != '0') {
+    if (data['code'] != '0' && data['code'] != 0) {
       throw LoginFetchException(
         '\u63a5\u53e3\u5f02\u5e38 (code=${data['code']})',
       );

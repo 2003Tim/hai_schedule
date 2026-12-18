@@ -95,7 +95,7 @@ void main() {
               'XNXQDM_DISPLAY': '2025-2026学年 第一学期',
               'XQDM_DISPLAY': '海甸校区',
               'SKFSDM_DISPLAY': '讲授',
-              'PKSJDD': '3-15周(单) 星期三[3节](海甸)4-201',
+              'PKSJDD': '3-15周（单） 星期三[3节](海甸)4-201',
             },
           ],
         },

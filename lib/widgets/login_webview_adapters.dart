@@ -78,11 +78,8 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
     );
 
     if (clearSessionOnStart) {
-      try {
-        await clearSession();
-      } catch (_) {
-        // Best-effort cleanup only.
-      }
+      // Never navigate with stale cookies if a required cleanup failed.
+      await clearSession();
     }
 
     await loadTargetUrl(targetUrl);
@@ -204,11 +201,8 @@ class MobileLoginWebviewAdapter implements LoginWebviewAdapter {
     );
 
     if (clearSessionOnStart) {
-      try {
-        await clearSession();
-      } catch (_) {
-        // Best-effort cleanup only.
-      }
+      // Never navigate with stale cookies if a required cleanup failed.
+      await clearSession();
     }
 
     await loadTargetUrl(targetUrl);

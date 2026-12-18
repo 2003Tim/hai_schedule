@@ -12,6 +12,8 @@ import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/services/theme_provider.dart';
 import 'package:hai_schedule/utils/week_calculator.dart';
 import 'package:hai_schedule/widgets/home_screen_sections.dart';
+import 'package:hai_schedule/widgets/home_empty_state.dart';
+import 'package:hai_schedule/widgets/schedule_grid.dart';
 import 'package:hai_schedule/widgets/week_selector.dart';
 
 void main() {
@@ -54,6 +56,38 @@ void main() {
       expect(find.text('学期管理'), findsOneWidget);
     },
   );
+
+  testWidgets('confirmed empty semester shows an editable schedule', (
+    tester,
+  ) async {
+    final provider = ScheduleProvider();
+    await provider.ready;
+    await provider.createSemester('20251');
+    await _pumpHome(tester, const Size(390, 844), scheduleProvider: provider);
+    expect(find.byType(HomeEmptyState), findsOneWidget);
+    expect(find.byType(ScheduleGrid), findsNothing);
+
+    await AppStorage.instance.saveSemesterSyncRecord(
+      semesterCode: '20251',
+      count: 0,
+      lastSyncTime: DateTime(2026, 1, 5),
+    );
+    // Recreate the entry point as if returning from the login import route.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpHome(tester, const Size(390, 844), scheduleProvider: provider);
+    expect(find.byType(HomeEmptyState), findsNothing);
+    expect(find.text('本学期暂无课程'), findsOneWidget);
+    expect(find.byType(ScheduleGrid), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byType(ScheduleGrid),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is GestureDetector && widget.onLongPress != null,
+        ),
+      ),
+      findsWidgets,
+    );
+  });
 
   testWidgets('home screen renders mobile layout shell', (tester) async {
     await _pumpHome(tester, const Size(390, 844));

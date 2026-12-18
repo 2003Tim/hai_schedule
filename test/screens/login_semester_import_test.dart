@@ -5,6 +5,7 @@ import 'package:hai_schedule/screens/login_flow_state_mixin.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/schedule_login_fetch_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/services/webview_session_cleanup.dart';
 import 'package:hai_schedule/widgets/login_webview_adapters.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -128,6 +129,9 @@ void main() {
         }
         await tester.tap(find.text('切换其他学期并重新拉取'));
         await settleRoute();
+        if (source.isUndergraduate) {
+          expect(find.text('HTML 新发现学期'), findsOneWidget);
+        }
         await tester.tap(find.text(other == _old ? '历史学期' : '最新学期'));
         await settleRoute();
         expect(adapter.detects, hasLength(4));
@@ -143,9 +147,56 @@ void main() {
         expect(provider.currentSemesterCode, other);
         expect(provider.hasSyncedAtLeastOneSemester, isTrue);
         expect(find.text('打开同步页'), findsOneWidget);
+        expect(
+          adapter.clearCalls,
+          1,
+          reason: 'temporary import clears before leaving',
+        );
+        await settleRoute();
+        expect(adapter.disposed, isTrue);
+        expect(await WebviewSessionCleanup.isPending(), isFalse);
       },
     );
   }
+  testWidgets('cancel clears a temporary session; pending cleanup is retried', (
+    tester,
+  ) async {
+    final provider = ScheduleProvider();
+    await provider.ready;
+    final adapter = _FakeWebview(ScheduleSource.graduate)..failClear = true;
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: provider,
+        child: MaterialApp(
+          home: Builder(
+            builder:
+                (context) => TextButton(
+                  onPressed:
+                      () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => _LoginHarness(adapter),
+                        ),
+                      ),
+                  child: const Text('打开临时登录'),
+                ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开临时登录'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(adapter.clearCalls, 1);
+    expect(adapter.disposed, isTrue);
+    expect(await WebviewSessionCleanup.isPending(), isTrue);
+
+    adapter.failClear = false;
+    await tester.tap(find.text('打开临时登录'));
+    await tester.pumpAndSettle();
+    expect(adapter.startClearSession, isTrue);
+    expect(await WebviewSessionCleanup.isPending(), isFalse);
+  });
 }
 
 class _LoginHarness extends StatefulWidget {
@@ -195,6 +246,10 @@ class _FakeWebview implements LoginWebviewAdapter {
   final detects = <String>[];
   final fetches = <String>[];
   final fetchIds = <String>[];
+  int clearCalls = 0;
+  bool disposed = false;
+  bool failClear = false;
+  bool? startClearSession;
 
   @override
   bool get isReady => true;
@@ -209,6 +264,8 @@ class _FakeWebview implements LoginWebviewAdapter {
   }) async {
     this.onMessage = onMessage;
     onUrl = onUrlChanged;
+    startClearSession = clearSessionOnStart;
+    if (clearSessionOnStart) await clearSession();
   }
 
   @override
@@ -248,7 +305,10 @@ class _FakeWebview implements LoginWebviewAdapter {
     final id = fetchIds.last;
     final payload =
         source.isUndergraduate
-            ? '<table id="timetable"></table>'
+            ? '<select id="xnxq01id">'
+                '<option selected value="2025-2026-${fetches.last.endsWith('1') ? '1' : '2'}">教务当前</option>'
+                '<option value="2026-2027-1">HTML 新发现学期</option>'
+                '</select><table id="timetable"></table>'
             : '{"code":"0","datas":{"schedule":{"rows":[]}}}';
     onMessage('CHUNK_START:$id:1:${payload.length}');
     onMessage('CHUNK_DATA:$id:0:$payload');
@@ -256,7 +316,11 @@ class _FakeWebview implements LoginWebviewAdapter {
   }
 
   @override
-  Future<void> clearSession() async {}
+  Future<void> clearSession() async {
+    clearCalls++;
+    if (failClear) throw StateError('fixture cleanup failure');
+  }
+
   @override
   Future<void> loadTargetUrl(String targetUrl) async {}
   @override
@@ -266,5 +330,5 @@ class _FakeWebview implements LoginWebviewAdapter {
   @override
   Widget buildView() => const SizedBox.shrink();
   @override
-  void dispose() {}
+  void dispose() => disposed = true;
 }

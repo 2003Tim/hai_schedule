@@ -205,6 +205,20 @@ class ScheduleLoginFetchService {
               allowEmpty: confirmEmpty != null,
             );
 
+    final requestedSemester = semester?.trim() ?? '';
+    final returnedSemester = undergraduateResult?.semesterCode ?? '';
+    if (requestedSemester.isNotEmpty &&
+        returnedSemester.isNotEmpty &&
+        returnedSemester !=
+            (UndergraduateScheduleParser.normalizeSemesterCode(
+                  requestedSemester,
+                ) ??
+                requestedSemester)) {
+      throw LoginFetchException(
+        '教务返回学期 $returnedSemester 与请求学期 $requestedSemester 不一致，未保存课表',
+      );
+    }
+
     final resolvedSemester =
         semester?.trim().isNotEmpty == true
             ? semester!.trim()
@@ -215,7 +229,10 @@ class ScheduleLoginFetchService {
     );
 
     if (resolvedSemesterOptions.isNotEmpty) {
-      await provider.mergeKnownSemesterOptions(resolvedSemesterOptions);
+      await provider.mergeKnownSemesterOptions(
+        resolvedSemesterOptions,
+        source: source,
+      );
     } else {
       // semesterOptions 为空时（教务系统未返回学期列表、或走自动同步路径），
       // 至少从磁盘刷新一次内存 catalog，保证 provider 数据与磁盘一致。
@@ -232,7 +249,8 @@ class ScheduleLoginFetchService {
         throw const LoginFetchException('未保存此空学期');
       }
     }
-    if (undergraduateResult != null) {
+    if (undergraduateResult != null &&
+        (courses.isNotEmpty || undergraduateResult!.hasValidTimeRows)) {
       await provider.updateTimeConfig(undergraduateResult!.schoolTimeConfig);
     }
 

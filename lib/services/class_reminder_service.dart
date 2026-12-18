@@ -47,10 +47,13 @@ class ClassReminderService {
   static bool _initialized = false;
   static bool _timezoneReady = false;
 
-  static bool get isSupported => AppPlatform.instance.supportsLocalNotifications;
+  static bool get isSupported =>
+      AppPlatform.instance.supportsLocalNotifications;
 
   static Future<void> initialize() async {
-    if (!AppPlatform.instance.supportsLocalNotifications || _initialized) return;
+    if (!AppPlatform.instance.supportsLocalNotifications || _initialized) {
+      return;
+    }
 
     _ensureTimezoneReady();
 
@@ -102,6 +105,17 @@ class ClassReminderService {
     );
   }
 
+  static bool _hasReminderInputs(
+    List<Course> courses,
+    List<ScheduleOverride> overrides,
+  ) =>
+      courses.isNotEmpty ||
+      overrides.any(
+        (entry) =>
+            entry.type == ScheduleOverrideType.add &&
+            entry.status == ScheduleOverrideStatus.normal,
+      );
+
   static Future<List<ReminderPreviewItem>> buildPreview({
     required List<Course> courses,
     List<ScheduleOverride> overrides = const [],
@@ -109,7 +123,7 @@ class ClassReminderService {
     required SchoolTimeConfig timeConfig,
   }) async {
     final settings = await loadSettings();
-    if (!settings.enabled || courses.isEmpty) {
+    if (!settings.enabled || !_hasReminderInputs(courses, overrides)) {
       return const <ReminderPreviewItem>[];
     }
 
@@ -207,7 +221,7 @@ class ClassReminderService {
 
     await cancelAllCourseReminders();
 
-    if (courses.isEmpty) {
+    if (!_hasReminderInputs(courses, overrides)) {
       await _writeBuildState(
         scheduledCount: 0,
         horizonEnd: null,

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'package:hai_schedule/models/course.dart';
+import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/models/display_schedule_slot.dart';
 import 'package:hai_schedule/models/semester_option.dart';
 import 'package:hai_schedule/models/schedule_override.dart';
@@ -165,10 +166,18 @@ class ScheduleProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> mergeKnownSemesterOptions(List<SemesterOption> options) {
+  Future<void> mergeKnownSemesterOptions(
+    List<SemesterOption> options, {
+    ScheduleSource? source,
+  }) {
     final capturedOptions = List<SemesterOption>.of(options);
+    final capturedSource =
+        source == null
+            ? _scheduleRepository.captureActiveScheduleSource()
+            : Future.value(source);
     final write = _mergeCatalogTail.then<void>(
-      (_) => _mergeKnownSemesterOptionsNow(capturedOptions),
+      (_) async =>
+          _mergeKnownSemesterOptionsNow(capturedOptions, await capturedSource),
     );
     _mergeCatalogTail = write.catchError((Object _) {});
     return write;
@@ -176,8 +185,11 @@ class ScheduleProvider extends ChangeNotifier {
 
   Future<void> _mergeKnownSemesterOptionsNow(
     List<SemesterOption> options,
+    ScheduleSource source,
   ) async {
-    final currentOptions = await _scheduleRepository.loadKnownSemesterOptions();
+    final currentOptions = await _scheduleRepository.loadSemesterCatalog(
+      source: source,
+    );
     final merged = <String, SemesterOption>{};
 
     for (final option in currentOptions) {
@@ -206,14 +218,32 @@ class ScheduleProvider extends ChangeNotifier {
           (left, right) => right.normalizedCode.compareTo(left.normalizedCode),
         );
     if (!listEquals(currentOptions, nextOptions)) {
-      await _scheduleRepository.saveKnownSemesterOptions(nextOptions);
+      await _scheduleRepository.saveSemesterCatalog(
+        nextOptions,
+        source: source,
+      );
     }
-    if (listEquals(_knownSemesterCatalog, nextOptions)) return;
-    _knownSemesterCatalog = nextOptions;
-    _availableSemesterOptions = await _stateLoader.loadAvailableSemesterOptions(
+    if (await _scheduleRepository.captureActiveScheduleSource() != source ||
+        listEquals(_knownSemesterCatalog, nextOptions)) {
+      return;
+    }
+    final available = await _stateLoader.loadAvailableSemesterOptions(
       additional: _currentSemesterCode,
     );
+    if (await _scheduleRepository.captureActiveScheduleSource() != source) {
+      return;
+    }
+    _knownSemesterCatalog = nextOptions;
+    _availableSemesterOptions = available;
     notifyListeners();
+  }
+
+  /// Rebuild empty-semester views after the sync record, not just courses,
+  /// has been written.
+  void notifyActiveSemesterSyncRecorded(String semesterCode) {
+    if (_currentSemesterCode == semesterCode && _courses.isEmpty) {
+      notifyListeners();
+    }
   }
 
   Future<void> markHasSyncedAtLeastOneSemester() async {

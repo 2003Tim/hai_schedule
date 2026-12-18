@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:hai_schedule/models/schedule_source.dart';
+import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/auto_sync_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
@@ -300,48 +301,70 @@ class HomeScheduleBody extends StatelessWidget {
                   onSelected: onDaySelected,
                 ),
               ),
-            Expanded(
-              child:
-                  provider.courses.isEmpty
-                      ? HomeEmptyState(
-                        onLoginFetch: onLoginFetch,
-                        selectedSource: selectedSource,
-                        onSourceChanged: onSourceChanged,
-                      )
-                      : showDayView
-                      ? wrapScheduleSemantics(
-                        SwipeableDailyScheduleView(
-                          totalDays: provider.displayDays,
-                          currentDay: selectedDay,
-                          onDayChanged: onDaySelected,
-                          dayBuilder: (weekday) {
-                            return DailyScheduleView(
-                              provider: provider,
-                              week: provider.selectedWeek,
-                              weekday: weekday,
-                            );
-                          },
-                        ),
-                        '日课表区域，可左右切换日期并滚动查看课程列表。',
-                      )
-                      : wrapScheduleSemantics(
-                        SwipeableScheduleView(
-                          totalWeeks: provider.weekCalc.totalWeeks,
-                          currentWeek: provider.selectedWeek,
-                          onWeekChanged: provider.selectWeek,
-                          scheduleBuilder: (weekNumber) {
-                            return ScheduleGrid(
-                              provider: provider,
-                              weekOverride: weekNumber,
-                            );
-                          },
-                        ),
-                        '周课表区域，可左右切换周次并上下滚动查看课程。',
-                      ),
-            ),
+            Expanded(child: _buildScheduleOrEmptyState()),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildScheduleOrEmptyState() {
+    final schedule =
+        showDayView
+            ? wrapScheduleSemantics(
+              SwipeableDailyScheduleView(
+                totalDays: provider.displayDays,
+                currentDay: selectedDay,
+                onDayChanged: onDaySelected,
+                dayBuilder: (weekday) {
+                  return DailyScheduleView(
+                    provider: provider,
+                    week: provider.selectedWeek,
+                    weekday: weekday,
+                  );
+                },
+              ),
+              '日课表区域，可左右切换日期并滚动查看课程列表。',
+            )
+            : wrapScheduleSemantics(
+              SwipeableScheduleView(
+                totalWeeks: provider.weekCalc.totalWeeks,
+                currentWeek: provider.selectedWeek,
+                onWeekChanged: provider.selectWeek,
+                scheduleBuilder: (weekNumber) {
+                  return ScheduleGrid(
+                    provider: provider,
+                    weekOverride: weekNumber,
+                  );
+                },
+              ),
+              '周课表区域，可左右切换周次并上下滚动查看课程。',
+            );
+    if (provider.courses.isNotEmpty) return schedule;
+
+    final emptyState = HomeEmptyState(
+      onLoginFetch: onLoginFetch,
+      selectedSource: selectedSource,
+      onSourceChanged: onSourceChanged,
+    );
+    final semester = provider.currentSemesterCode;
+    if (semester == null || semester.isEmpty) return emptyState;
+
+    return FutureBuilder<bool>(
+      key: ValueKey((selectedSource, semester)),
+      future: AppStorage.instance
+          .loadSemesterSyncRecord(semester)
+          .then((record) => record?.count == 0),
+      builder: (context, snapshot) {
+        if (snapshot.data != true) {
+          return snapshot.connectionState == ConnectionState.waiting
+              ? const SizedBox.shrink()
+              : emptyState;
+        }
+        return Column(
+          children: [const Text('本学期暂无课程'), Expanded(child: schedule)],
+        );
+      },
     );
   }
 }

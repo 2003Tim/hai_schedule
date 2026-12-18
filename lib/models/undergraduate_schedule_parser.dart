@@ -11,12 +11,14 @@ class UndergraduateScheduleParseResult {
     required this.semesterCode,
     required this.semesterOptions,
     required this.schoolTimeConfig,
+    required this.hasValidTimeRows,
   });
 
   final List<Course> courses;
   final String semesterCode;
   final List<SemesterOption> semesterOptions;
   final SchoolTimeConfig schoolTimeConfig;
+  final bool hasValidTimeRows;
 }
 
 class UndergraduateScheduleParser {
@@ -51,8 +53,8 @@ class UndergraduateScheduleParser {
         ) ??
         '';
     final semesterOptions = _parseSemesterOptions(document);
-    final schoolTimeConfig = _parseSchoolTimeConfig(document);
     final rows = _parseTimeRows(document);
+    final schoolTimeConfig = _parseSchoolTimeConfig(rows);
     final metadataByName = _parseCourseMetadata(document);
     final courses = _parseCourses(
       document: document,
@@ -67,6 +69,7 @@ class UndergraduateScheduleParser {
       semesterCode: semesterCode,
       semesterOptions: semesterOptions,
       schoolTimeConfig: schoolTimeConfig,
+      hasValidTimeRows: rows.any(_hasValidTimes),
     );
   }
 
@@ -97,8 +100,12 @@ class UndergraduateScheduleParser {
         .toList(growable: false);
   }
 
-  static SchoolTimeConfig _parseSchoolTimeConfig(dom.Document document) {
-    final rows = _parseTimeRows(document);
+  static bool _hasValidTimes(_TimeRow row) {
+    final validTime = RegExp(r'^(?:[01]?\d|2[0-3]):[0-5]\d$');
+    return validTime.hasMatch(row.startTime) && validTime.hasMatch(row.endTime);
+  }
+
+  static SchoolTimeConfig _parseSchoolTimeConfig(List<_TimeRow> rows) {
     final bySection = <int, ClassTime>{};
     for (final row in rows) {
       if (row.startTime.isEmpty || row.endTime.isEmpty) continue;
@@ -320,7 +327,7 @@ class UndergraduateScheduleParser {
   }
 
   static List<WeekRange> _parseWeekRanges(String scheduleText) {
-    final beforeWeek = scheduleText.split('周').first;
+    final beforeWeek = scheduleText.replaceAll('［', '[').split('[').first;
     final normalized =
         beforeWeek
             .replaceAll('(', '')

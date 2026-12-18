@@ -86,11 +86,12 @@ class ScheduleParser {
   }
 
   static num _finiteNumber(Object? value) {
-    final number = value is num
-        ? value
-        : value is String
-        ? num.tryParse(value.trim())
-        : null;
+    final number =
+        value is num
+            ? value
+            : value is String
+            ? num.tryParse(value.trim())
+            : null;
     return number != null && number.isFinite ? number : 0;
   }
 
@@ -196,6 +197,8 @@ class ScheduleParser {
     final ranges = <WeekRange>[];
     final normalized = weekStr
         .replaceAll('，', ',')
+        .replaceAll('（', '(')
+        .replaceAll('）', ')')
         .replaceAll(RegExp(r'\s+'), '')
         .replaceAll('第', '')
         .replaceAll('教学周', '')

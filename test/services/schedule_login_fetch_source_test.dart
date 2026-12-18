@@ -97,6 +97,15 @@ void main() {
       expect(script, contains('UNDERGRAD_LOGIN_RESPONSE'));
       expect(script, contains('UNDERGRAD_HOME_READY'));
       expect(script, contains('UNDERGRAD_NOT_FOUND'));
+      expect(
+        script.indexOf('UNDERGRAD_SCHEDULE_READY'),
+        lessThan(script.indexOf('UNDERGRAD_NOT_FOUND')),
+      );
+      expect(
+        script.indexOf('UNDERGRAD_LOGIN_PAGE'),
+        lessThan(script.indexOf('UNDERGRAD_NOT_FOUND')),
+      );
+      expect(script, isNot(contains("indexOf('404')")));
       expect(script, contains('#xnxq01id'));
       expect(script, contains('#timetable'));
       expect(script, contains('#loginForm'));

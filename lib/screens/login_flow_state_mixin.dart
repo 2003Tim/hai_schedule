@@ -11,6 +11,7 @@ import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/login_fetch_coordinator.dart';
 import 'package:hai_schedule/services/schedule_login_fetch_service.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/services/webview_session_cleanup.dart';
 import 'package:hai_schedule/utils/login_flow_autofill_controller.dart';
 import 'package:hai_schedule/utils/login_flow_text.dart';
 import 'package:hai_schedule/widgets/login_flow_sections.dart';
@@ -21,7 +22,13 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       ScheduleLoginFetchService(source: scheduleSource);
   late final LoginFetchCoordinator _loginFlowCoordinator =
       LoginFetchCoordinator(loginFetchService: loginFetchService);
-  late final LoginWebviewAdapter _webviewAdapter = createWebviewAdapter();
+  LoginWebviewAdapter? _activeWebviewAdapter;
+  LoginWebviewAdapter get _webviewAdapter =>
+      _activeWebviewAdapter ??= createWebviewAdapter();
+  Future<void>? _webviewStartup;
+  Future<void>? _temporaryCleanup;
+  bool _disposingLoginFlow = false;
+  late final Future<SavedPortalCredential?> _initialCredential;
   final LoginFlowAutofillController _autofillController =
       LoginFlowAutofillController();
   final LoginFetchChunkState _chunkState = LoginFetchChunkState();
@@ -76,28 +83,71 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     _suspendLoginAutomation = shouldOpenCredentialEditor;
     _semesterOptions =
         context.read<ScheduleProvider>().availableSemesterOptions;
-    _loadSavedCredential();
-    unawaited(_initWebview());
+    _initialCredential = _loadSavedCredential();
+    _webviewStartup = _initWebview();
   }
 
   void disposeLoginFlow() {
+    _disposingLoginFlow = true;
     _loginFlowCoordinator.cancelRequest(_chunkState);
     _stopVerificationWait(clearAwaiting: true);
     _autofillController.dispose();
-    _webviewAdapter.dispose();
+    unawaited(_disposeWebviewSession());
   }
 
-  Future<void> _loadSavedCredential() async {
+  Future<void> _disposeWebviewSession() async {
+    final previouslySaved = await _initialCredential.catchError(
+      (Object _) => null,
+    );
+    await _webviewStartup;
+    final adapter = _activeWebviewAdapter;
+    if (adapter == null) return;
+    try {
+      if (!_rememberPassword &&
+          (previouslySaved == null || _credentialLoaded)) {
+        await _cleanupTemporarySession();
+      }
+    } finally {
+      adapter.dispose();
+    }
+  }
+
+  bool _credentialLoaded = false;
+
+  Future<void> _cleanupTemporarySession() =>
+      _temporaryCleanup ??= _clearTemporaryWebviewSession();
+
+  Future<void> _clearTemporaryWebviewSession() async {
+    try {
+      await WebviewSessionCleanup.markPending();
+      try {
+        await _webviewAdapter.stopLoading();
+      } catch (_) {
+        // Still clear cookies if the browser has stopped on its own.
+      }
+      await _webviewAdapter.clearSession();
+      await WebviewSessionCleanup.markComplete();
+    } catch (_) {
+      // A failed native clear keeps the marker set, so the next login cannot
+      // navigate until cleanup succeeds.
+      _temporaryCleanup = null;
+      debugPrint('临时教务会话清理失败，下次打开登录页将重试。');
+    }
+  }
+
+  Future<SavedPortalCredential?> _loadSavedCredential() async {
     final credential = await AuthCredentialsService.instance.load(
       source: scheduleSource,
     );
-    if (!mounted) return;
+    if (!mounted || _disposingLoginFlow) return credential;
+    _credentialLoaded = true;
     setState(() {
       _savedCredential = credential;
       _activeCredential = credential;
       _rememberPassword = credential != null;
     });
     _maybeOpenCredentialEditor(force: credential == null);
+    return credential;
   }
 
   void _maybeOpenCredentialEditor({required bool force}) {
@@ -118,9 +168,11 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
 
   Future<void> _initWebview() async {
     try {
+      final needsCleanup = await WebviewSessionCleanup.isPending();
+      if (!mounted || _disposingLoginFlow) return;
       await _webviewAdapter.start(
         targetUrl: loginFetchService.resolvedInitialUrl,
-        clearSessionOnStart: shouldOpenCredentialEditor,
+        clearSessionOnStart: shouldOpenCredentialEditor || needsCleanup,
         onMessage: _handleMessage,
         onUrlChanged: _onUrlChanged,
         normalizeNavigationUrl: loginFetchService.normalizeNavigationUrl,
@@ -129,8 +181,9 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
           setState(() => _statusText = message);
         },
       );
+      if (needsCleanup) await WebviewSessionCleanup.markComplete();
 
-      if (!mounted) return;
+      if (!mounted || _disposingLoginFlow) return;
       setState(() {
         _isWebviewReady = true;
         if (readyStatusText != null) {
@@ -145,6 +198,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   void _onUrlChanged(String url) {
+    if (!mounted || _disposingLoginFlow) return;
     _currentUrl = url;
     if (_isFetching) return;
 
@@ -716,8 +770,11 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     _autofillController.stop();
     try {
       await _webviewAdapter.clearSession();
+      await WebviewSessionCleanup.markComplete();
     } catch (_) {
-      // Best-effort cleanup only.
+      await WebviewSessionCleanup.markPending();
+      if (mounted) setState(() => _statusText = '会话清理失败，请退出登录页后重试。');
+      return;
     }
 
     if (!mounted) return;
@@ -966,7 +1023,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       final provider = context.read<ScheduleProvider>();
       await _activeSourceReady;
       if (!mounted) return;
-      await provider.mergeKnownSemesterOptions(options);
+      await provider.mergeKnownSemesterOptions(options, source: scheduleSource);
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack),
@@ -975,6 +1032,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   void _handleMessage(String message) {
+    if (!mounted || _disposingLoginFlow) return;
     _loginFlowCoordinator.handleBridgeMessage(
       message: message,
       chunkState: _chunkState,
@@ -996,15 +1054,30 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
 
   Future<void> _processData(String jsonStr) async {
     String? switchFrom;
+    final persistLoginSession = _rememberPassword;
     await _loginFlowCoordinator.processFetchedData(
       context: context,
       jsonStr: jsonStr,
       semester: _lastDetectedSemester,
       semesterOptions: _detectedSemesterOptions,
-      persistLoginSession: _rememberPassword,
+      persistLoginSession: persistLoginSession,
+      beforeComplete: persistLoginSession ? null : _cleanupTemporarySession,
       applyState: _applyState,
       confirmEmpty: (semester) async {
-        if (!mounted) return false;
+        if (!mounted || _disposingLoginFlow) return false;
+        final provider = context.read<ScheduleProvider>();
+        final byCode = {
+          for (final option in _semesterOptions) option.normalizedCode: option,
+          for (final option in provider.knownSemesterCatalog)
+            option.normalizedCode: option,
+        };
+        setState(() {
+          _semesterOptions =
+              byCode.values.toList()..sort(
+                (left, right) =>
+                    right.normalizedCode.compareTo(left.normalizedCode),
+              );
+        });
         final action = await _runWhileDialogOpen(
           () => showEmptySemesterDialog(
             context: context,
