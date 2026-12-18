@@ -13,6 +13,7 @@ import 'package:hai_schedule/utils/semester_code_formatter.dart';
 import 'package:hai_schedule/widgets/home_screen_sections.dart';
 import 'package:hai_schedule/screens/login_router.dart';
 import 'package:hai_schedule/screens/reminder_settings_screen.dart';
+import 'package:hai_schedule/screens/schedule_demo_screen.dart';
 import 'package:hai_schedule/screens/schedule_overrides_screen.dart';
 import 'package:hai_schedule/screens/school_time_settings_screen.dart';
 import 'package:hai_schedule/screens/semester_management_screen.dart';
@@ -355,6 +356,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
         actions: [
+          if (AppPlatform.instance.isIOS && provider.courses.isNotEmpty)
+            IconButton(
+              tooltip: '体验示例课表',
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
+              onPressed: () => _pushPage(const ScheduleDemoScreen()),
+            ),
           if (widget.onToggleOverlay != null)
             IconButton(
               icon: const Icon(Icons.picture_in_picture_alt_rounded, size: 20),

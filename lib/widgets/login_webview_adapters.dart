@@ -17,6 +17,7 @@ abstract class LoginWebviewAdapter {
     required LoginWebviewMessageHandler onMessage,
     required LoginWebviewUrlHandler onUrlChanged,
     LoginWebviewUrlNormalizer? normalizeNavigationUrl,
+    void Function(String message)? onLoadError,
   });
 
   Future<void> executeScript(String script);
@@ -51,6 +52,7 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
     required LoginWebviewMessageHandler onMessage,
     required LoginWebviewUrlHandler onUrlChanged,
     LoginWebviewUrlNormalizer? normalizeNavigationUrl,
+    void Function(String message)? onLoadError,
   }) async {
     await _controller.initialize();
 
@@ -136,8 +138,22 @@ class WindowsLoginWebviewAdapter implements LoginWebviewAdapter {
   }
 }
 
-class AndroidLoginWebviewAdapter implements LoginWebviewAdapter {
-  AndroidLoginWebviewAdapter()
+@visibleForTesting
+NavigationDecision decideMobileLoginNavigation(
+  NavigationRequest request, {
+  required LoginWebviewUrlNormalizer? normalizeUrl,
+  required void Function(String url) reload,
+}) {
+  if (!request.isMainFrame) return NavigationDecision.navigate;
+  final normalizedUrl = normalizeUrl?.call(request.url);
+  if (normalizedUrl == null) return NavigationDecision.prevent;
+  if (normalizedUrl == request.url) return NavigationDecision.navigate;
+  reload(normalizedUrl);
+  return NavigationDecision.prevent;
+}
+
+class MobileLoginWebviewAdapter implements LoginWebviewAdapter {
+  MobileLoginWebviewAdapter()
     : _controller =
           WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted);
 
@@ -156,16 +172,26 @@ class AndroidLoginWebviewAdapter implements LoginWebviewAdapter {
     required LoginWebviewMessageHandler onMessage,
     required LoginWebviewUrlHandler onUrlChanged,
     LoginWebviewUrlNormalizer? normalizeNavigationUrl,
+    void Function(String message)? onLoadError,
   }) async {
     await _controller.setNavigationDelegate(
       NavigationDelegate(
-        onNavigationRequest: (request) {
-          final normalizedUrl = normalizeNavigationUrl?.call(request.url);
-          if (!request.isMainFrame || normalizedUrl == null) {
-            return NavigationDecision.navigate;
+        onNavigationRequest:
+            (request) => decideMobileLoginNavigation(
+              request,
+              normalizeUrl: normalizeNavigationUrl,
+              reload: (url) {
+                unawaited(
+                  loadTargetUrl(url).catchError((Object _) {
+                    onLoadError?.call('登录页面无法重新加载，请重试。');
+                  }),
+                );
+              },
+            ),
+        onWebResourceError: (error) {
+          if (error.isForMainFrame == true) {
+            onLoadError?.call('登录页面加载失败（错误码 ${error.errorCode}），请重试。');
           }
-          unawaited(loadTargetUrl(normalizedUrl));
-          return NavigationDecision.prevent;
         },
         onPageFinished: onUrlChanged,
       ),

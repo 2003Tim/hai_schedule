@@ -23,7 +23,7 @@
 - `lib/screens/login_screen.dart`
   - Windows 登录页。
   - 负责自动填充重试节奏、状态提示、WebView 桥接消息处理。
-- `lib/screens/login_screen_android.dart`
+- `lib/screens/login_screen_mobile.dart`
   - Android 登录页。
   - 行为与 Windows 保持一致，调用同一套脚本。
 - `lib/services/auth_credentials_service.dart`

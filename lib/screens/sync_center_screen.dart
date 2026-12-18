@@ -422,7 +422,7 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
         );
     final statusColor = _statusColor(context, snapshot);
     final canEnableAutomatic = snapshot.credentialReady;
-    final isDesktop = !AppPlatform.instance.isAndroid;
+    final isDesktop = AppPlatform.instance.isWindows;
     final isWideDesktop =
         isDesktop && MediaQuery.of(context).size.width >= 1180;
 
@@ -445,6 +445,34 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
       onSwitchAccount: _switchAccount,
       onClearCredential: _clearSavedCredential,
     );
+    if (AppPlatform.instance.isIOS) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('课表同步')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              sourceCard,
+              const SizedBox(height: 16),
+              const Text('iOS 版需手动登录并刷新课表，导入后可以离线查看。'),
+              if (snapshot.lastFetchTime != null)
+                Text(
+                  '上次同步：${AutoSyncService.formatDateTime(snapshot.lastFetchTime)}',
+                ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _openLoginPage,
+                icon: const Icon(Icons.login_rounded),
+                label: const Text('登录并刷新课表'),
+              ),
+              const SizedBox(height: 16),
+              credentialCard,
+            ],
+          ),
+        ),
+      );
+    }
+
     final settingsCard = SyncCenterFrequencyCard(
       snapshot: snapshot,
       canEnableAutomatic: canEnableAutomatic,

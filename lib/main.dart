@@ -17,7 +17,7 @@ import 'package:hai_schedule/widgets/mini_overlay.dart';
 
 final globalScaffoldKey = GlobalKey<ScaffoldMessengerState>();
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _configureAndroidSystemUi();
   final bootstrap = await AppBootstrap.initialize();
@@ -77,6 +77,8 @@ class HaiScheduleApp extends StatelessWidget {
                 homeOverride ??
                 (AppPlatform.instance.isWindows
                     ? const WindowsShell()
+                    : AppPlatform.instance.isIOS
+                    ? const HomeScreen()
                     : const AndroidShell()),
           );
         },

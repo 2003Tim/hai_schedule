@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/screens/login_screen.dart';
-import 'package:hai_schedule/screens/login_screen_android.dart';
+import 'package:hai_schedule/screens/login_screen_mobile.dart';
 import 'package:hai_schedule/utils/app_platform.dart';
 
 class LoginRouter extends StatelessWidget {
@@ -26,7 +26,7 @@ class LoginRouter extends StatelessWidget {
         source: source,
       );
     }
-    return LoginScreenAndroid(
+    return LoginScreenMobile(
       initialSemesterCode: initialSemesterCode,
       openCredentialEditor: openCredentialEditor,
       source: source,

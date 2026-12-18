@@ -1,6 +1,8 @@
 # HaiSchedule — 海大课表
 
-海南大学课表应用，基于 Flutter，支持 Android 和 Windows 双平台。
+海南大学课表应用，基于 Flutter，已发布 Android 和 Windows 版本。
+
+[iOS 预览版](docs/ios_release.md)目前用于模拟器验证，可离线体验虚构课表。正式登录仍需真机验证，尚未发布。
 
 ---
 
@@ -114,7 +116,7 @@ lib/
 │   ├── home_screen.dart           # 主页（课表 + 菜单）
 │   ├── login_flow_state_mixin.dart# 登录流程公共 Mixin
 │   ├── login_screen.dart          # Windows 登录页
-│   ├── login_screen_android.dart  # Android 登录页
+│   ├── login_screen_mobile.dart   # Android / iOS 登录页
 │   ├── login_router.dart          # 平台路由
 │   ├── sync_center_screen.dart    # 同步中心
 │   ├── semester_management_screen.dart   # 学期管理
@@ -218,7 +220,7 @@ Service / Screen
 ```
 LoginRouter（平台分发）
     ├─ LoginScreen（Windows）
-    └─ LoginScreenAndroid（Android）
+    └─ LoginScreenMobile（Android / iOS）
            ↓（共用 LoginFlowStateMixin）
     LoginFetchCoordinator（多步状态机）
            ↓
