@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 29302ee6dc4413324e08dac02daaeb9ffb037589
+          ref: 34457faafbf0929088c51027564cbdf6bc50cf6a
           persist-credentials: false
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
@@ -21,9 +21,11 @@ jobs:
           cache: true
       - name: Build unsigned iPhoneOS app
         run: |
-          test "$(git rev-parse HEAD)" = "29302ee6dc4413324e08dac02daaeb9ffb037589"
+          test "$(git rev-parse HEAD)" = "34457faafbf0929088c51027564cbdf6bc50cf6a"
           xcodebuild -version
           flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub
           flutter build ios --release --no-codesign --no-pub
       - name: Verify and package device build
         shell: bash
@@ -31,6 +33,11 @@ jobs:
           set -euo pipefail
           app=build/ios/iphoneos/Runner.app
           test -f "$app/Info.plist"
+          for key in CFBundleName CFBundleDisplayName; do
+            test "$(/usr/libexec/PlistBuddy -c "Print $key" "$app/Info.plist")" = HaiSchedule
+            test "$(plutil -extract "$key" raw -o - "$app/zh-Hans.lproj/InfoPlist.strings")" = '海大课表'
+          done
+          echo 'Default and zh-Hans bundle names verified'
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
           archs="$(xcrun lipo -archs "$app/$executable")"
@@ -40,13 +47,13 @@ jobs:
           test ! -e "$app/embedded.mobileprovision"
           mkdir -p ipa-stage/Payload ipa-output
           ditto "$app" ipa-stage/Payload/Runner.app
-          ipa=HaiSchedule-iPhone-29302ee-unsigned.ipa
+          ipa=HaiSchedule-iPhone-34457fa-unsigned.ipa
           /usr/bin/ditto -c -k --keepParent ipa-stage/Payload "ipa-output/$ipa"
           /usr/bin/unzip -tq "ipa-output/$ipa"
           (cd ipa-output && shasum -a 256 "$ipa" | tee "$ipa.sha256" && shasum -a 256 -c "$ipa.sha256")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HaiSchedule-iPhone-29302ee-unsigned
+          name: HaiSchedule-iPhone-34457fa-unsigned
           path: ipa-output/
           if-no-files-found: error
           compression-level: 0
