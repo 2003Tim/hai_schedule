@@ -33,7 +33,9 @@ jobs:
           test -f "$app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
-          xcrun lipo -verify_arch arm64 "$app/$executable"
+          archs="$(xcrun lipo -archs "$app/$executable")"
+          echo "Device executable architectures: $archs"
+          [[ " $archs " == *" arm64 "* ]]
           xcrun vtool -show-build "$app/$executable" | grep -E 'platform +IOS *$'
           test ! -e "$app/embedded.mobileprovision"
           mkdir -p ipa-stage/Payload ipa-output
