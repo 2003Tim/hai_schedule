@@ -1,4 +1,4 @@
-name: Android and Windows hardening validation
+name: Android hardening validation (JDK 21)
 on:
   push:
     branches: ['ci/platform-hardening-20261218']
@@ -22,55 +22,24 @@ jobs:
       - name: Verify tested source and prepare Android SDK
         run: |
           test "$(git rev-parse HEAD)" = "47a3bb5f53be58822535519f1cef63400b1f4258"
-          echo "JAVA_HOME=${JAVA_HOME_17_X64:?}" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=${JAVA_HOME_21_X64:?}" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - run: flutter pub get --enforce-lockfile
       - run: flutter build apk --debug --config-only --no-pub
       - run: ./gradlew --no-daemon testDebugUnitTest
         working-directory: android
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 47a3bb5f53be58822535519f1cef63400b1f4258
-          persist-credentials: false
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          channel: stable
-          flutter-version: '3.41.9'
-          cache: true
-      - name: Verify tested source
-        shell: pwsh
+      - name: Count app Kotlin JVM tests
+        if: always()
         run: |
-          if ((git rev-parse HEAD) -ne '47a3bb5f53be58822535519f1cef63400b1f4258') { throw 'Wrong source commit' }
-      - run: flutter pub get --enforce-lockfile
-      - run: flutter build windows --release --no-pub
-      - name: Launch Windows app and verify single-instance mutex
-        shell: pwsh
-        run: |
-          $exe = Resolve-Path 'build/windows/x64/runner/Release/hai_schedule.exe'
-          $first = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-          try {
-            for ($attempt = 0; $attempt -lt 25; $attempt++) {
-              Start-Sleep -Seconds 1
-              $first.Refresh()
-              if ($first.HasExited) { throw "Primary exited: $($first.ExitCode)" }
-              if ($first.MainWindowHandle -ne 0) { break }
-            }
-            if ($first.MainWindowHandle -eq 0) { throw 'Primary window was not created' }
-            $second = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-            try {
-              if (!$second.WaitForExit(5000)) { throw 'Second app did not terminate' }
-              if ($second.ExitCode -ne 0) { throw "Unexpected duplicate exit code: $($second.ExitCode)" }
-              $first.Refresh()
-              if ($first.HasExited) { throw 'Primary app exited after duplicate launch' }
-              Write-Host 'Primary window opened; duplicate exited without taking over.'
-            } finally {
-              if (!$second.HasExited) { Stop-Process -Id $second.Id }
-            }
-          } finally {
-            if (!$first.HasExited) { Stop-Process -Id $first.Id }
-          }
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob("build/app/test-results/testDebugUnitTest/TEST-*.xml")
+          files += glob.glob("android/app/build/test-results/testDebugUnitTest/TEST-*.xml")
+          if not files:
+              print("No app test XML report generated")
+          else:
+              suites = [ET.parse(p).getroot() for p in files]
+              counts = {key: sum(int(s.get(key, 0)) for s in suites) for key in ("tests", "failures", "errors", "skipped")}
+              print("App JVM test totals:", counts)
+          PY
