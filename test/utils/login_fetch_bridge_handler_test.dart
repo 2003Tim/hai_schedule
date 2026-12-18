@@ -16,7 +16,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: (_) {},
         onAutofillResult: results.add,
@@ -38,31 +37,12 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: (_) {},
         onLoginError: (value) => loginError = value,
       );
 
       expect(loginError, '用户名密码有误');
-    });
-
-    test('formats semester switch error in Chinese', () {
-      final errors = <String>[];
-      final chunkState = LoginFetchChunkState()..arm('req-1');
-
-      LoginFetchBridgeHandler.handle(
-        message: 'SEMESTER_SWITCH_ERR:req-1:20252',
-        chunkState: chunkState,
-        onStatus: (_) {},
-        onSemesterDetected: (_) {},
-        onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
-        onPayloadReady: (_) {},
-        onError: errors.add,
-      );
-
-      expect(errors, ['切换学期失败: 20252']);
     });
 
     test('ignores stale request messages and accepts active request only', () {
@@ -76,7 +56,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: semesters.add,
         onSemesterOptions: semesterOptions.add,
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: (_) {},
       );
@@ -86,7 +65,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: semesters.add,
         onSemesterOptions: semesterOptions.add,
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: (_) {},
       );
@@ -106,7 +84,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: options.add,
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: (_) {},
       );
@@ -129,7 +106,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: options.add,
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: errors.add,
       );
@@ -151,7 +127,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: errors.add,
       );
@@ -170,7 +145,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: payloads.add,
         onError: errors.add,
       );
@@ -180,7 +154,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: payloads.add,
         onError: errors.add,
       );
@@ -190,7 +163,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: payloads.add,
         onError: errors.add,
       );

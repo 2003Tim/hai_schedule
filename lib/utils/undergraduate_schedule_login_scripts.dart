@@ -224,53 +224,6 @@ class UndergraduateScheduleLoginScripts {
     ''';
   }
 
-  static String buildSwitchSemesterScript({
-    required String bridgeCall,
-    required String semester,
-    required String requestId,
-  }) {
-    final requestedSemesterLiteral = jsonEncode(semester);
-    final semesterLiteral = jsonEncode(_toUndergraduateSemester(semester));
-    final requestIdLiteral = jsonEncode(requestId);
-    return '''
-      (function() {
-        var requestId = $requestIdLiteral;
-
-        function normalize(value) {
-          return (value || '').toString().trim();
-        }
-
-        var target = $semesterLiteral;
-        var select = document.querySelector('#xnxq01id');
-        if (!select) {
-          $bridgeCall('SEMESTER_SWITCH_ERR:' + requestId + ':' + target);
-          return;
-        }
-
-        var matched = Array.prototype.slice.call(select.options || []).some(function(option) {
-          return normalize(option.value) === target;
-        });
-        if (!matched) {
-          $bridgeCall('SEMESTER_SWITCH_ERR:' + requestId + ':' + target);
-          return;
-        }
-
-        select.value = target;
-        select.setAttribute('value', target);
-        Array.prototype.slice.call(select.options || []).forEach(function(option) {
-          var selected = normalize(option.value) === target;
-          option.selected = selected;
-          if (selected) {
-            option.setAttribute('selected', 'selected');
-          } else {
-            option.removeAttribute('selected');
-          }
-        });
-        $bridgeCall('SEMESTER_SWITCHED:' + requestId + ':' + $requestedSemesterLiteral);
-      })();
-    ''';
-  }
-
   static String _toUndergraduateSemester(String semester) {
     final normalized = semester.trim();
     if (RegExp(r'^20\d{2}-20\d{2}-[12]$').hasMatch(normalized)) {

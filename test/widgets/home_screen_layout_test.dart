@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hai_schedule/models/schedule_source.dart';
 import 'package:hai_schedule/screens/home_screen.dart';
+import 'package:hai_schedule/screens/windows_desktop_shell_screen.dart';
+import 'package:hai_schedule/models/semester_option.dart';
 import 'package:hai_schedule/services/app_storage.dart';
 import 'package:hai_schedule/services/schedule_provider.dart';
 import 'package:hai_schedule/services/theme_provider.dart';
@@ -19,6 +21,39 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     AppStorage.instance.resetForTesting();
   });
+
+  testWidgets(
+    'Windows sidebar unlocks from a catalog without a course import',
+    (tester) async {
+      final provider = ScheduleProvider();
+      await provider.ready;
+      final theme = ThemeProvider();
+      await theme.ready;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1250, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: provider),
+            ChangeNotifierProvider.value(value: theme),
+          ],
+          child: MaterialApp(
+            home: WindowsDesktopShellScreen(onEnterMiniMode: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('学期管理'), findsNothing);
+      await provider.mergeKnownSemesterOptions(const [
+        SemesterOption(code: '20251', name: '历史学期'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(provider.hasSyncedAtLeastOneSemester, isFalse);
+      expect(find.text('学期管理'), findsOneWidget);
+    },
+  );
 
   testWidgets('home screen renders mobile layout shell', (tester) async {
     await _pumpHome(tester, const Size(390, 844));

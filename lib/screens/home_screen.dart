@@ -244,7 +244,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   String? _initialSemesterForLogin(ScheduleProvider provider) =>
-      provider.courses.isEmpty ? null : provider.currentSemesterCode;
+      provider.currentSemesterCode;
 
   Future<void> _changeSource(ScheduleSource source) async {
     await AppStorage.instance.saveActiveScheduleSource(source);

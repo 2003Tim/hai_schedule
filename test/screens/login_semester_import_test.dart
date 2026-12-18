@@ -67,6 +67,7 @@ void main() {
         if (source.isUndergraduate) {
           adapter.onMessage('AUTOFILL_STATUS:UNDERGRAD_SCHEDULE_READY');
         }
+        await tester.pump(const Duration(seconds: 2));
         await settleRoute();
         expect(adapter.detects, hasLength(1));
         adapter.sendCatalog();
@@ -74,6 +75,10 @@ void main() {
 
         expect(find.text('选择要导入的学期'), findsOneWidget);
         expect(adapter.fetches, isEmpty);
+        expect(
+          find.byType(CircularProgressIndicator, skipOffstage: false),
+          findsNothing,
+        );
         expect(
           provider.knownSemesterCatalog.map((item) => item.code),
           containsAll([_new, _old]),
@@ -88,33 +93,54 @@ void main() {
         await settleRoute();
         expect(find.text('所选学期暂无课程'), findsNothing);
 
+        // Re-selecting the same explicit term retries without the initial warmup.
         await tester.tap(find.byTooltip(RegExp('切换目标学期')));
         await settleRoute();
-        await tester.tap(find.text('自动选择最新学期'));
+        await tester.tap(find.text('历史学期'));
         await settleRoute();
         expect(adapter.detects, hasLength(2));
         adapter.sendCatalog();
         await settleRoute();
-        expect(adapter.fetches, [_old, _new]);
+        expect(adapter.fetches, [_old, _old]);
+        adapter.sendError();
+        await settleRoute();
+
+        await tester.tap(find.byTooltip(RegExp('切换目标学期')));
+        await settleRoute();
+        await tester.tap(find.text('自动选择最新学期'));
+        await settleRoute();
+        expect(adapter.detects, hasLength(3));
+        final portalDefault = source.isUndergraduate ? _old : _new;
+        final other = portalDefault == _old ? _new : _old;
+        adapter.sendCatalog(defaultCode: portalDefault);
+        await settleRoute();
+        expect(adapter.fetches, [_old, _old, portalDefault]);
 
         adapter.sendEmpty();
         await settleRoute();
         expect(find.text('所选学期暂无课程'), findsOneWidget);
         expect(provider.hasSyncedAtLeastOneSemester, isFalse);
+        // A late status from the previous undergraduate page suspends automatic
+        // login, but an explicit retry on the timetable page must still work.
+        if (source.isUndergraduate) {
+          adapter.onMessage('LOGIN_ERROR:stale login state');
+          await settleRoute();
+        }
         await tester.tap(find.text('切换其他学期并重新拉取'));
         await settleRoute();
-        await tester.tap(find.text('历史学期'));
+        await tester.tap(find.text(other == _old ? '历史学期' : '最新学期'));
         await settleRoute();
-        adapter.sendCatalog();
+        expect(adapter.detects, hasLength(4));
+        adapter.sendCatalog(defaultCode: portalDefault);
         await settleRoute();
-        expect(adapter.fetches, [_old, _new, _old]);
+        expect(adapter.fetches, [_old, _old, portalDefault, other]);
 
         adapter.sendEmpty();
         await settleRoute();
         await tester.tap(find.text('保存为空学期并进入课表页'));
         await settleRoute();
         expect(provider.courses, isEmpty);
-        expect(provider.currentSemesterCode, _old);
+        expect(provider.currentSemesterCode, other);
         expect(provider.hasSyncedAtLeastOneSemester, isTrue);
         expect(find.text('打开同步页'), findsOneWidget);
       },
@@ -138,7 +164,7 @@ class _LoginHarnessState extends State<_LoginHarness>
   @override
   String get bridgeCall => 'Bridge';
   @override
-  Duration get autoFetchWarmupDelay => Duration.zero;
+  Duration get autoFetchWarmupDelay => const Duration(seconds: 2);
   @override
   String get initialStatusText => '正在加载';
   @override
@@ -209,10 +235,10 @@ class _FakeWebview implements LoginWebviewAdapter {
     }
   }
 
-  void sendCatalog() {
+  void sendCatalog({String defaultCode = _new}) {
     final id = detects.last;
     onMessage('SEMESTER_OPTIONS:$id:$_catalog');
-    onMessage('SEMESTER:$id:$_new');
+    onMessage('SEMESTER:$id:$defaultCode');
   }
 
   void sendError() =>

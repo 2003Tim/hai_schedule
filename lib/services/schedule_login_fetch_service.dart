@@ -126,23 +126,6 @@ class ScheduleLoginFetchService {
             requestId: requestId,
           );
 
-  String buildSwitchSemesterScript({
-    required String bridgeCall,
-    required String semester,
-    required String requestId,
-  }) =>
-      source.isUndergraduate
-          ? UndergraduateScheduleLoginScripts.buildSwitchSemesterScript(
-            bridgeCall: bridgeCall,
-            semester: semester,
-            requestId: requestId,
-          )
-          : ScheduleLoginScriptBuilder.buildSwitchSemesterScript(
-            bridgeCall: bridgeCall,
-            semester: semester,
-            requestId: requestId,
-          );
-
   String buildFillCredentialScript({
     required String username,
     required String password,
@@ -173,7 +156,6 @@ class ScheduleLoginFetchService {
     required ValueChanged<String> onStatus,
     required ValueChanged<String> onSemesterDetected,
     required ValueChanged<List<SemesterOption>> onSemesterOptions,
-    required ValueChanged<String> onSemesterSwitched,
     required ValueChanged<String> onPayloadReady,
     required ValueChanged<String> onError,
     ValueChanged<String>? onLoginError,
@@ -185,7 +167,6 @@ class ScheduleLoginFetchService {
     onStatus: onStatus,
     onSemesterDetected: onSemesterDetected,
     onSemesterOptions: onSemesterOptions,
-    onSemesterSwitched: onSemesterSwitched,
     onPayloadReady: onPayloadReady,
     onError: onError,
     onLoginError: onLoginError,

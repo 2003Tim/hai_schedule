@@ -493,7 +493,6 @@ Future<LoginSemesterSelection?> showLoginSemesterPicker({
   String? recommendedSemesterCode,
   bool allowAutomatic = true,
 }) {
-  final selectedIndex = optionCodes.indexOf(selectedSemesterCode ?? '');
   return showModalBottomSheet<LoginSemesterSelection>(
     context: context,
     showDragHandle: true,
@@ -507,38 +506,37 @@ Future<LoginSemesterSelection?> showLoginSemesterPicker({
                 title,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              subtitle: allowAutomatic ? const Text('默认会自动选择教务系统里最新的学期') : null,
+              subtitle: allowAutomatic ? const Text('优先使用教务页面当前学期') : null,
             ),
-            RadioGroup<int>(
-              groupValue:
-                  selectedIndex >= 0 || allowAutomatic ? selectedIndex : null,
-              onChanged: (index) {
-                if (index == null) return;
-                Navigator.of(sheetContext).pop(
-                  LoginSemesterSelection(index < 0 ? null : optionCodes[index]),
-                );
-              },
-              child: Column(
-                children: [
-                  if (allowAutomatic)
-                    const RadioListTile<int>(
-                      value: -1,
-                      title: Text('自动选择最新学期'),
-                    ),
-                  ...optionCodes.asMap().entries.map(
-                    (entry) => RadioListTile<int>(
-                      value: entry.key,
-                      title: Text(optionLabels[entry.key]),
-                      subtitle: Text(
-                        entry.value == recommendedSemesterCode
-                            ? '${entry.value} · 教务默认/推荐'
-                            : entry.value,
-                      ),
-                    ),
-                  ),
-                ],
+            if (allowAutomatic)
+              ListTile(
+                title: const Text('自动选择最新学期'),
+                selected: selectedSemesterCode == null,
+                trailing:
+                    selectedSemesterCode == null
+                        ? const Icon(Icons.check)
+                        : null,
+                onTap:
+                    () => Navigator.of(
+                      sheetContext,
+                    ).pop(const LoginSemesterSelection(null)),
               ),
-            ),
+            ...optionCodes.asMap().entries.map((entry) {
+              final code = entry.value;
+              final selected = code == selectedSemesterCode;
+              return ListTile(
+                title: Text(optionLabels[entry.key]),
+                subtitle: Text(
+                  code == recommendedSemesterCode ? '$code · 教务默认/推荐' : code,
+                ),
+                selected: selected,
+                trailing: selected ? const Icon(Icons.check) : null,
+                onTap:
+                    () => Navigator.of(
+                      sheetContext,
+                    ).pop(LoginSemesterSelection(code)),
+              );
+            }),
           ],
         ),
       );

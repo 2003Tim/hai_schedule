@@ -44,6 +44,45 @@ void main() {
     expect(selection, isNull);
   });
 
+  for (final selected in <String?>[null, '20251']) {
+    testWidgets(
+      'tapping the already selected semester returns a choice: $selected',
+      (tester) async {
+        LoginSemesterSelection? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder:
+                    (context) => TextButton(
+                      onPressed: () async {
+                        result = await showLoginSemesterPicker(
+                          context: context,
+                          selectedSemesterCode: selected,
+                          optionLabels: const ['历史学期'],
+                          optionCodes: const ['20251'],
+                        );
+                      },
+                      child: const Text('打开选择器'),
+                    ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('打开选择器'));
+        await tester.pumpAndSettle();
+        final label = selected == null ? '自动选择最新学期' : '历史学期';
+        final tile = find.widgetWithText(ListTile, label);
+        expect(tester.widget<ListTile>(tile).selected, isTrue);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(tile, findsNothing);
+        expect(result, isNotNull);
+        expect(result!.semesterCode, selected);
+      },
+    );
+  }
+
   testWidgets('empty semester picks retry or save explicitly', (tester) async {
     EmptySemesterAction? action;
     await tester.pumpWidget(

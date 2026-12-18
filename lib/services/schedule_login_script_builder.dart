@@ -22,16 +22,6 @@ class ScheduleLoginScriptBuilder {
     requestId: requestId,
   );
 
-  static String buildSwitchSemesterScript({
-    required String bridgeCall,
-    required String semester,
-    required String requestId,
-  }) => ScheduleLoginSemesterScripts.buildSwitchSemesterScript(
-    bridgeCall: bridgeCall,
-    semester: semester,
-    requestId: requestId,
-  );
-
   static String buildFillCredentialScript({
     required String username,
     required String password,

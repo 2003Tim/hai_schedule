@@ -67,7 +67,7 @@ class LoginFetchCoordinator {
     );
 
     chunkState.reset();
-    await Future.delayed(warmupDelay);
+    if (warmupDelay > Duration.zero) await Future.delayed(warmupDelay);
     if (!isStillFetching()) return;
 
     try {
@@ -179,10 +179,6 @@ class LoginFetchCoordinator {
         unawaited(onSemesterReady(semester));
       },
       onSemesterOptions: onSemesterOptions,
-      onSemesterSwitched: (semester) {
-        _finishRequest(chunkState);
-        unawaited(onSemesterReady(semester));
-      },
       onPayloadReady: (jsonStr) {
         _finishRequest(chunkState);
         unawaited(onPayloadReady(jsonStr));

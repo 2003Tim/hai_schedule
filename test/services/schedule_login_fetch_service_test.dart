@@ -78,21 +78,6 @@ void main() {
       expect(script, contains('SCHEDULE_ERR:'));
     });
 
-    test('builds switch semester script with bridge call', () {
-      final script = service.buildSwitchSemesterScript(
-        bridgeCall: 'FlutterBridge.postMessage',
-        semester: '20251',
-        requestId: 'req-3',
-      );
-
-      expect(script, contains('FlutterBridge.postMessage'));
-      expect(script, contains('req-3'));
-      expect(script, contains('SEMESTER_SWITCHED:'));
-      expect(script, isNot(contains('SEMESTER_SWITCH_ERR:')));
-      expect(script, contains('SEMESTER_OPTIONS:'));
-      expect(script, contains("querySelectorAll('select')"));
-    });
-
     test('assembles chunk messages into final payload', () {
       final chunkState = LoginFetchChunkState()..arm('req-4');
       final statuses = <String>[];
@@ -107,7 +92,6 @@ void main() {
           onStatus: statuses.add,
           onSemesterDetected: detectedSemesters.add,
           onSemesterOptions: (_) {},
-          onSemesterSwitched: (_) {},
           onPayloadReady: payloads.add,
           onError: errors.add,
         );
@@ -137,7 +121,6 @@ void main() {
         onStatus: (_) {},
         onSemesterDetected: (_) {},
         onSemesterOptions: (_) {},
-        onSemesterSwitched: (_) {},
         onPayloadReady: (_) {},
         onError: errors.add,
       );

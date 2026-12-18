@@ -75,26 +75,6 @@ void main() {
       },
     );
 
-    test('undergraduate switch script does not submit the portal form', () {
-      final service = ScheduleLoginFetchService(
-        source: ScheduleSource.undergraduate,
-      );
-
-      final script = service.buildSwitchSemesterScript(
-        bridgeCall: 'FlutterBridge.postMessage',
-        semester: '20211',
-        requestId: 'req-switch-old-benke',
-      );
-
-      expect(script, contains("querySelector('#xnxq01id')"));
-      expect(script, contains('2021-2022-1'));
-      expect(script, contains('SEMESTER_SWITCHED:'));
-      expect(script, contains('SEMESTER_SWITCH_ERR:'));
-      expect(script, isNot(contains('dispatchEvent')));
-      expect(script, isNot(contains('Form1')));
-      expect(script, isNot(contains('submit()')));
-    });
-
     test('probes undergraduate DOM before treating target URL as schedule', () {
       final service = ScheduleLoginFetchService(
         source: ScheduleSource.undergraduate,

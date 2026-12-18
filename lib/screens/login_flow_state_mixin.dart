@@ -822,7 +822,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     );
   }
 
-  Future<void> _autoFetch() async {
+  Future<void> _autoFetch({bool skipWarmup = false}) async {
     if (_isFetching || _isInteractingWithDialog || _waitingForSemesterChoice) {
       return;
     }
@@ -832,7 +832,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     await _loginFlowCoordinator.startAutoFetch(
       selectedSemesterCode: _selectedSemesterCode,
       chunkState: _chunkState,
-      warmupDelay: autoFetchWarmupDelay,
+      warmupDelay: skipWarmup ? Duration.zero : autoFetchWarmupDelay,
       bridgeCall: bridgeCall,
       executeScript: _webviewAdapter.executeScript,
       isStillFetching: () => mounted && _isFetching,
@@ -849,30 +849,28 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     if (targetSemester == null &&
         !_userChoseSemesterMode &&
         _detectedSemesterOptions.length >= 2) {
+      setState(() {
+        _isFetching = false;
+        _waitingForSemesterChoice = true;
+        _statusText = '已识别教务学期，请选择要导入的学期。';
+      });
       final selection = await _showSemesterPicker(
         options: _detectedSemesterOptions,
         title: '选择要导入的学期',
         allowAutomatic: false,
       );
       if (!mounted) return;
-      if (selection == null) {
-        setState(() {
-          _waitingForSemesterChoice = true;
-          _isFetching = false;
-          _statusText = '已识别教务学期，请选择要导入的学期。';
-        });
-        return;
-      }
+      if (selection == null) return;
       targetSemester = selection.semesterCode;
       _recordSemesterChoice(targetSemester);
     }
+    targetSemester ??= _recommendedSemesterCode;
     if (targetSemester == null && _detectedSemesterOptions.isNotEmpty) {
       final detectedCodes =
           _detectedSemesterOptions.map((option) => option.code).toList()
             ..sort();
       targetSemester = detectedCodes.last;
     }
-    targetSemester ??= _recommendedSemesterCode;
     if (targetSemester == null) {
       setState(() {
         _isFetching = false;
@@ -921,13 +919,13 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     });
   }
 
-  bool get _canReloadSelectedSemester {
+  bool _canReloadSelectedSemester({required bool retryFromEmpty}) {
     final url = _currentUrl;
     return mounted &&
         _isWebviewReady &&
         !_awaitingVerificationContinuation &&
         !_verificationRedirecting &&
-        !_suspendLoginAutomation &&
+        (!_suspendLoginAutomation || retryFromEmpty) &&
         url != null &&
         !loginFetchService.isLoginUrl(url) &&
         loginFetchService.shouldAutoFetch(url);
@@ -944,13 +942,11 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       allowAutomatic: excludeSemesterCode == null,
     );
     if (selection == null || !mounted) return;
-    final shouldReload =
-        _waitingForSemesterChoice ||
-        !_userChoseSemesterMode ||
-        _selectedSemesterCode != selection.semesterCode;
     _recordSemesterChoice(selection.semesterCode);
-    if (shouldReload && _canReloadSelectedSemester) {
-      await _autoFetch();
+    final retryFromEmpty = excludeSemesterCode != null;
+    if (_canReloadSelectedSemester(retryFromEmpty: retryFromEmpty)) {
+      if (retryFromEmpty) _suspendLoginAutomation = false;
+      await _autoFetch(skipWarmup: true);
     }
   }
 
@@ -960,9 +956,11 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     for (final option in options) {
       byCode[option.code] = option;
     }
+    int descending(SemesterOption left, SemesterOption right) =>
+        right.normalizedCode.compareTo(left.normalizedCode);
     setState(() {
-      _detectedSemesterOptions = options;
-      _semesterOptions = byCode.values.toList();
+      _detectedSemesterOptions = [...options]..sort(descending);
+      _semesterOptions = byCode.values.toList()..sort(descending);
     });
     try {
       final provider = context.read<ScheduleProvider>();

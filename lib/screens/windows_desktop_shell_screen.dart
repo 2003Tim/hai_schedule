@@ -278,7 +278,7 @@ class _WindowsDesktopShellScreenState extends State<WindowsDesktopShellScreen>
     );
     final hasUnlockedSemesterManagement = context
         .select<ScheduleProvider, bool>(
-          (provider) => provider.hasSyncedAtLeastOneSemester,
+          (provider) => provider.canManageSemesters,
         );
 
     final width = MediaQuery.of(context).size.width;

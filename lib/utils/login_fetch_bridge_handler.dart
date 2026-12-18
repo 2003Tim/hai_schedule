@@ -11,8 +11,6 @@ class LoginFetchBridgeHandler {
   static const _autofillResultPrefix = 'AUTOFILL_RESULT:';
   static const _semesterPrefix = 'SEMESTER:';
   static const _semesterOptionsPrefix = 'SEMESTER_OPTIONS:';
-  static const _semesterSwitchedPrefix = 'SEMESTER_SWITCHED:';
-  static const _semesterSwitchErrorPrefix = 'SEMESTER_SWITCH_ERR:';
   static const _chunkStartPrefix = 'CHUNK_START:';
   static const _chunkDataPrefix = 'CHUNK_DATA:';
   static const _chunkEndPrefix = 'CHUNK_END:';
@@ -25,8 +23,6 @@ class LoginFetchBridgeHandler {
     _autofillResultPrefix,
     _semesterPrefix,
     _semesterOptionsPrefix,
-    _semesterSwitchedPrefix,
-    _semesterSwitchErrorPrefix,
     _chunkStartPrefix,
     _chunkDataPrefix,
     _chunkEndPrefix,
@@ -42,7 +38,6 @@ class LoginFetchBridgeHandler {
     required ValueChanged<String> onStatus,
     required ValueChanged<String> onSemesterDetected,
     required ValueChanged<List<SemesterOption>> onSemesterOptions,
-    required ValueChanged<String> onSemesterSwitched,
     required ValueChanged<String> onPayloadReady,
     required ValueChanged<String> onError,
     ValueChanged<String>? onLoginError,
@@ -98,23 +93,6 @@ class LoginFetchBridgeHandler {
       } on FormatException {
         onError('学期目录格式无效，请重试');
       }
-      return;
-    }
-
-    final switched = _parseRequestMessage(message, _semesterSwitchedPrefix);
-    if (switched != null) {
-      if (!_matchesActiveRequest(chunkState, switched.$1)) return;
-      onSemesterSwitched(switched.$2.trim());
-      return;
-    }
-
-    final switchError = _parseRequestMessage(
-      message,
-      _semesterSwitchErrorPrefix,
-    );
-    if (switchError != null) {
-      if (!_matchesActiveRequest(chunkState, switchError.$1)) return;
-      onError('切换学期失败: ${switchError.$2.trim()}');
       return;
     }
 
