@@ -228,7 +228,7 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
   }
 
   String? _initialSemesterForLogin(ScheduleProvider provider) =>
-      provider.courses.isEmpty ? null : provider.currentSemesterCode;
+      provider.currentSemesterCode;
 
   Future<void> _clearSavedCredential() async {
     await AutoSyncService.handleCredentialCleared();

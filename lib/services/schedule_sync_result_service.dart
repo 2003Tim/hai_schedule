@@ -33,8 +33,15 @@ class ScheduleSyncResultService {
     required String rawScheduleJson,
     required String source,
     String? semesterCode,
+    bool allowEmpty = false,
   }) async {
     final targetSemester = semesterCode?.trim();
+    // Only an explicit foreground confirmation may replace an archive with
+    // zero courses. Background and native callers retain the safe default.
+    if (courses.isEmpty &&
+        (!allowEmpty || targetSemester == null || targetSemester.isEmpty)) {
+      throw StateError('空课表须在前台明确选择学期并确认后才能保存');
+    }
     final previousCourses =
         targetSemester == null || targetSemester.isEmpty
             ? List<Course>.from(provider.courses)

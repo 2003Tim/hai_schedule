@@ -326,7 +326,8 @@ class LoginFlowScaffold extends StatelessWidget {
             tooltip: semesterTooltip,
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-            onPressed: () => unawaited(onPickTargetSemester()),
+            onPressed:
+                isFetching ? null : () => unawaited(onPickTargetSemester()),
             icon: const Icon(Icons.school_outlined),
           ),
         if (!isFetching)
@@ -488,8 +489,12 @@ Future<LoginSemesterSelection?> showLoginSemesterPicker({
   required String? selectedSemesterCode,
   required List<String> optionLabels,
   required List<String> optionCodes,
-}) async {
-  final selection = await showModalBottomSheet<Object?>(
+  String title = '目标学期',
+  String? recommendedSemesterCode,
+  bool allowAutomatic = true,
+}) {
+  final selectedIndex = optionCodes.indexOf(selectedSemesterCode ?? '');
+  return showModalBottomSheet<LoginSemesterSelection>(
     context: context,
     showDragHandle: true,
     builder: (sheetContext) {
@@ -497,29 +502,38 @@ Future<LoginSemesterSelection?> showLoginSemesterPicker({
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(
+            ListTile(
               title: Text(
-                '目标学期',
-                style: TextStyle(fontWeight: FontWeight.w700),
+                title,
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              subtitle: Text('默认会自动选择教务系统里最新的学期'),
+              subtitle: allowAutomatic ? const Text('默认会自动选择教务系统里最新的学期') : null,
             ),
-            RadioGroup<String?>(
-              groupValue: selectedSemesterCode,
-              onChanged: (value) {
-                Navigator.of(sheetContext).pop(value);
+            RadioGroup<int>(
+              groupValue:
+                  selectedIndex >= 0 || allowAutomatic ? selectedIndex : null,
+              onChanged: (index) {
+                if (index == null) return;
+                Navigator.of(sheetContext).pop(
+                  LoginSemesterSelection(index < 0 ? null : optionCodes[index]),
+                );
               },
               child: Column(
                 children: [
-                  const RadioListTile<String?>(
-                    value: null,
-                    title: Text('自动选择最新学期'),
-                  ),
+                  if (allowAutomatic)
+                    const RadioListTile<int>(
+                      value: -1,
+                      title: Text('自动选择最新学期'),
+                    ),
                   ...optionCodes.asMap().entries.map(
-                    (entry) => RadioListTile<String?>(
-                      value: entry.value,
+                    (entry) => RadioListTile<int>(
+                      value: entry.key,
                       title: Text(optionLabels[entry.key]),
-                      subtitle: Text(entry.value),
+                      subtitle: Text(
+                        entry.value == recommendedSemesterCode
+                            ? '${entry.value} · 教务默认/推荐'
+                            : entry.value,
+                      ),
                     ),
                   ),
                 ],
@@ -530,7 +544,43 @@ Future<LoginSemesterSelection?> showLoginSemesterPicker({
       );
     },
   );
+}
 
-  if (selection == null) return null;
-  return LoginSemesterSelection(selection as String?);
+enum EmptySemesterAction { pickAnother, save, stay }
+
+Future<EmptySemesterAction?> showEmptySemesterDialog({
+  required BuildContext context,
+  required String semesterLabel,
+  required bool canPickAnother,
+}) {
+  return showDialog<EmptySemesterAction>(
+    context: context,
+    builder:
+        (dialogContext) => AlertDialog(
+          title: const Text('所选学期暂无课程'),
+          content: Text('当前所选学期（$semesterLabel）暂无课程数据。'),
+          actions: [
+            TextButton(
+              onPressed:
+                  () =>
+                      Navigator.of(dialogContext).pop(EmptySemesterAction.stay),
+              child: const Text('留在同步页'),
+            ),
+            if (canPickAnother)
+              TextButton(
+                onPressed:
+                    () => Navigator.of(
+                      dialogContext,
+                    ).pop(EmptySemesterAction.pickAnother),
+                child: const Text('切换其他学期并重新拉取'),
+              ),
+            TextButton(
+              onPressed:
+                  () =>
+                      Navigator.of(dialogContext).pop(EmptySemesterAction.save),
+              child: const Text('保存为空学期并进入课表页'),
+            ),
+          ],
+        ),
+  );
 }

@@ -51,7 +51,8 @@ class ScheduleLoginFetchService {
     // unconditionally, which let the WebView accept and run scripts on
     // arbitrary URLs.
     if (scheme != 'http' && scheme != 'https') return null;
-    if (host != 'jxgl.hainanu.edu.cn' && host != 'ehall.hainanu.edu.cn' &&
+    if (host != 'jxgl.hainanu.edu.cn' &&
+        host != 'ehall.hainanu.edu.cn' &&
         host != 'authserver.hainanu.edu.cn') {
       return null;
     }
@@ -198,6 +199,7 @@ class ScheduleLoginFetchService {
     String? semester,
     List<SemesterOption> semesterOptions = const <SemesterOption>[],
     bool persistLoginSession = false,
+    Future<bool> Function(String semester)? confirmEmpty,
   }) async {
     final provider = context.read<ScheduleProvider>();
     await AppStorage.instance.saveActiveScheduleSource(source);
@@ -209,13 +211,18 @@ class ScheduleLoginFetchService {
               undergraduateResult = UndergraduateScheduleParser.parseHtml(
                 jsonStr,
               );
-              final parsedCourses = undergraduateResult!.courses;
-              if (parsedCourses.isEmpty) {
-                throw const LoginFetchException('未解析到课程数据');
-              }
-              return parsedCourses;
+              LoginFetchPayloadParser.validateUndergraduateHtml(
+                jsonStr,
+                undergraduateResult!,
+                allowEmpty: confirmEmpty != null,
+              );
+              return undergraduateResult!.courses;
             }()
-            : LoginFetchPayloadParser.parseCourses(jsonStr, source: source);
+            : LoginFetchPayloadParser.parseCourses(
+              jsonStr,
+              source: source,
+              allowEmpty: confirmEmpty != null,
+            );
 
     final resolvedSemester =
         semester?.trim().isNotEmpty == true
@@ -233,6 +240,17 @@ class ScheduleLoginFetchService {
       // 至少从磁盘刷新一次内存 catalog，保证 provider 数据与磁盘一致。
       await provider.refreshKnownSemesterCatalog();
     }
+    if (courses.isEmpty) {
+      if (resolvedSemester == null || resolvedSemester.isEmpty) {
+        throw const LoginFetchException('无法识别空课表的学期');
+      }
+      if (confirmEmpty == null || !await confirmEmpty(resolvedSemester)) {
+        throw const LoginFetchException('未保存此空学期');
+      }
+      if (!context.mounted) {
+        throw const LoginFetchException('未保存此空学期');
+      }
+    }
     if (undergraduateResult != null) {
       await provider.updateTimeConfig(undergraduateResult!.schoolTimeConfig);
     }
@@ -243,6 +261,7 @@ class ScheduleLoginFetchService {
       semesterCode: resolvedSemester,
       rawScheduleJson: jsonStr,
       source: 'login_fetch',
+      allowEmpty: courses.isEmpty && confirmEmpty != null,
     );
 
     final cookieReady =

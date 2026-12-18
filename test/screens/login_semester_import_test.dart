@@ -1,0 +1,244 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hai_schedule/models/schedule_source.dart';
+import 'package:hai_schedule/screens/login_flow_state_mixin.dart';
+import 'package:hai_schedule/services/app_storage.dart';
+import 'package:hai_schedule/services/schedule_login_fetch_service.dart';
+import 'package:hai_schedule/services/schedule_provider.dart';
+import 'package:hai_schedule/widgets/login_webview_adapters.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../test_helpers/secure_storage_mock.dart';
+
+const _new = '20252';
+const _old = '20251';
+const _catalog =
+    '[{"code":"20252","name":"最新学期"},{"code":"20251","name":"历史学期"}]';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    AppStorage.instance.resetForTesting();
+    SecureStorageMock.install();
+  });
+
+  tearDown(SecureStorageMock.uninstall);
+
+  for (final source in ScheduleSource.values) {
+    testWidgets(
+      '${source.name}: catalog precedes fetch; empty can retry or be saved',
+      (tester) async {
+        final provider = ScheduleProvider();
+        await provider.ready;
+        final adapter = _FakeWebview(source);
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: provider,
+            child: MaterialApp(
+              home: Builder(
+                builder:
+                    (context) => Scaffold(
+                      body: TextButton(
+                        onPressed:
+                            () => Navigator.of(context).push<bool>(
+                              MaterialPageRoute(
+                                builder: (_) => _LoginHarness(adapter),
+                              ),
+                            ),
+                        child: const Text('打开同步页'),
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+        Future<void> settleRoute() async {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.pump();
+        }
+
+        await tester.tap(find.text('打开同步页'));
+        await settleRoute();
+        adapter.onUrl(
+          ScheduleLoginFetchService(source: source).resolvedTargetUrl,
+        );
+        if (source.isUndergraduate) {
+          adapter.onMessage('AUTOFILL_STATUS:UNDERGRAD_SCHEDULE_READY');
+        }
+        await settleRoute();
+        expect(adapter.detects, hasLength(1));
+        adapter.sendCatalog();
+        await settleRoute();
+
+        expect(find.text('选择要导入的学期'), findsOneWidget);
+        expect(adapter.fetches, isEmpty);
+        expect(
+          provider.knownSemesterCatalog.map((item) => item.code),
+          containsAll([_new, _old]),
+        );
+        expect(provider.canManageSemesters, isTrue);
+        expect(provider.hasSyncedAtLeastOneSemester, isFalse);
+
+        await tester.tap(find.text('历史学期'));
+        await settleRoute();
+        expect(adapter.fetches, [_old]);
+        adapter.sendError();
+        await settleRoute();
+        expect(find.text('所选学期暂无课程'), findsNothing);
+
+        await tester.tap(find.byTooltip(RegExp('切换目标学期')));
+        await settleRoute();
+        await tester.tap(find.text('自动选择最新学期'));
+        await settleRoute();
+        expect(adapter.detects, hasLength(2));
+        adapter.sendCatalog();
+        await settleRoute();
+        expect(adapter.fetches, [_old, _new]);
+
+        adapter.sendEmpty();
+        await settleRoute();
+        expect(find.text('所选学期暂无课程'), findsOneWidget);
+        expect(provider.hasSyncedAtLeastOneSemester, isFalse);
+        await tester.tap(find.text('切换其他学期并重新拉取'));
+        await settleRoute();
+        await tester.tap(find.text('历史学期'));
+        await settleRoute();
+        adapter.sendCatalog();
+        await settleRoute();
+        expect(adapter.fetches, [_old, _new, _old]);
+
+        adapter.sendEmpty();
+        await settleRoute();
+        await tester.tap(find.text('保存为空学期并进入课表页'));
+        await settleRoute();
+        expect(provider.courses, isEmpty);
+        expect(provider.currentSemesterCode, _old);
+        expect(provider.hasSyncedAtLeastOneSemester, isTrue);
+        expect(find.text('打开同步页'), findsOneWidget);
+      },
+    );
+  }
+}
+
+class _LoginHarness extends StatefulWidget {
+  const _LoginHarness(this.adapter);
+  final _FakeWebview adapter;
+  @override
+  State<_LoginHarness> createState() => _LoginHarnessState();
+}
+
+class _LoginHarnessState extends State<_LoginHarness>
+    with LoginFlowStateMixin<_LoginHarness> {
+  @override
+  LoginWebviewAdapter createWebviewAdapter() => widget.adapter;
+  @override
+  ScheduleSource get scheduleSource => widget.adapter.source;
+  @override
+  String get bridgeCall => 'Bridge';
+  @override
+  Duration get autoFetchWarmupDelay => Duration.zero;
+  @override
+  String get initialStatusText => '正在加载';
+  @override
+  String? get initialSemesterCode => null;
+  @override
+  bool get shouldOpenCredentialEditor => false;
+  @override
+  void initState() {
+    super.initState();
+    initLoginFlow();
+  }
+
+  @override
+  void dispose() {
+    disposeLoginFlow();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => buildLoginFlowPage();
+}
+
+class _FakeWebview implements LoginWebviewAdapter {
+  _FakeWebview(this.source);
+  final ScheduleSource source;
+  late LoginWebviewMessageHandler onMessage;
+  late LoginWebviewUrlHandler onUrl;
+  final detects = <String>[];
+  final fetches = <String>[];
+  final fetchIds = <String>[];
+
+  @override
+  bool get isReady => true;
+  @override
+  Future<void> start({
+    required String targetUrl,
+    required bool clearSessionOnStart,
+    required LoginWebviewMessageHandler onMessage,
+    required LoginWebviewUrlHandler onUrlChanged,
+    LoginWebviewUrlNormalizer? normalizeNavigationUrl,
+    void Function(String message)? onLoadError,
+  }) async {
+    this.onMessage = onMessage;
+    onUrl = onUrlChanged;
+  }
+
+  @override
+  Future<void> executeScript(String script) async {
+    final match = RegExp(r'var requestId = "([^"]+)"').firstMatch(script);
+    if (match == null) return;
+    final id = match.group(1)!;
+    final graduateTarget = RegExp(
+      r'encodeURIComponent\("(\d{5})"\)',
+    ).firstMatch(script)?.group(1);
+    final undergraduateTarget = RegExp(
+      r'var semesterValue = "(\d{4})-\d{4}-([12])"',
+    ).firstMatch(script);
+    final target =
+        graduateTarget ??
+        (undergraduateTarget == null
+            ? null
+            : "${undergraduateTarget.group(1)}${undergraduateTarget.group(2)}");
+    if (target == null) {
+      detects.add(id);
+    } else {
+      fetches.add(target);
+      fetchIds.add(id);
+    }
+  }
+
+  void sendCatalog() {
+    final id = detects.last;
+    onMessage('SEMESTER_OPTIONS:$id:$_catalog');
+    onMessage('SEMESTER:$id:$_new');
+  }
+
+  void sendError() =>
+      onMessage('SCHEDULE_ERR:${fetchIds.last}:fixture failure');
+
+  void sendEmpty() {
+    final id = fetchIds.last;
+    final payload =
+        source.isUndergraduate
+            ? '<table id="timetable"></table>'
+            : '{"code":"0","datas":{"schedule":{"rows":[]}}}';
+    onMessage('CHUNK_START:$id:1:${payload.length}');
+    onMessage('CHUNK_DATA:$id:0:$payload');
+    onMessage('CHUNK_END:$id');
+  }
+
+  @override
+  Future<void> clearSession() async {}
+  @override
+  Future<void> loadTargetUrl(String targetUrl) async {}
+  @override
+  Future<void> stopLoading() async {}
+  @override
+  Future<String?> currentUrl() async => ScheduleLoginFetchService.targetUrl;
+  @override
+  Widget buildView() => const SizedBox.shrink();
+  @override
+  void dispose() {}
+}

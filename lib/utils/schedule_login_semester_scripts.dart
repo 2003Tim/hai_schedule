@@ -20,6 +20,7 @@ class ScheduleLoginSemesterScripts {
         }
 
         function postSemesterOptions(items) {
+          if (!items || items.length === 0) return;
           try {
             $bridgeCall('SEMESTER_OPTIONS:' + requestId + ':' + JSON.stringify(items || []));
           } catch (_) {}
@@ -136,40 +137,6 @@ class ScheduleLoginSemesterScripts {
           $bridgeCall(prefix + requestId + ':' + payload);
         }
 
-        function trySwitchSemester(value) {
-          var normalized = normalize(value);
-          var matched = false;
-          var selects = Array.prototype.slice.call(document.querySelectorAll('select'));
-
-          selects.forEach(function(select) {
-            var options = Array.prototype.slice.call(select.options || []);
-            var hasMatch = options.some(function(option) {
-              return normalize(option.value) === normalized;
-            });
-            if (!hasMatch) return;
-
-            select.value = normalized;
-            select.setAttribute('value', normalized);
-            ['input', 'change', 'blur'].forEach(function(eventName) {
-              select.dispatchEvent(new Event(eventName, { bubbles: true }));
-            });
-            matched = true;
-          });
-
-          var inputs = Array.prototype.slice.call(
-            document.querySelectorAll('input[name*=XNXQDM], input[id*=XNXQDM], input[value]')
-          );
-          inputs.forEach(function(input) {
-            var current = normalize(input.value);
-            if (current === normalized || /^(20\\d{3})\$/.test(current)) {
-              input.value = normalized;
-              matched = true;
-            }
-          });
-
-          return matched;
-        }
-
         function fetchSchedule() {
           var pageSize = 100;
           var maxPages = 20;
@@ -235,12 +202,16 @@ class ScheduleLoginSemesterScripts {
                   return;
                 }
 
+                var pageRows = extractRows(pageRoot);
+                if (!pageRows) {
+                  post('SCHEDULE_ERR:', 'Unexpected schedule response');
+                  return;
+                }
                 var nextAggregate = aggregate || pageRoot;
                 if (aggregate) {
                   mergeRows(nextAggregate, pageRoot);
                 }
 
-                var pageRows = extractRows(pageRoot) || [];
                 if (pageRows.length >= pageSize && pageNumber >= maxPages) {
                   post('SCHEDULE_ERR:', '\\u5206\\u9875\\u8d85\\u51fa\\u5b89\\u5168\\u4e0a\\u9650');
                   return;
@@ -276,8 +247,7 @@ class ScheduleLoginSemesterScripts {
           fetchPage(1, null);
         }
 
-        trySwitchSemester($semesterLiteral);
-        setTimeout(fetchSchedule, 350);
+        fetchSchedule();
       })();
     ''';
   }
@@ -297,37 +267,37 @@ class ScheduleLoginSemesterScripts {
 
         var target = normalize($semesterLiteral);
         var requestId = $requestIdLiteral;
-        var switched = false;
-
-        var selects = Array.prototype.slice.call(document.querySelectorAll('select'));
-        selects.forEach(function(select) {
-          var options = Array.prototype.slice.call(select.options || []);
-          var hasMatch = options.some(function(option) {
-            return normalize(option.value) === target;
+        var items = [];
+        var seen = {};
+        try {
+          var selects = Array.prototype.slice.call(document.querySelectorAll('select'));
+          selects.forEach(function(select) {
+            var options = Array.prototype.slice.call(select.options || []);
+            var hasMatch = false;
+            options.forEach(function(option) {
+              var code = normalize(option.value);
+              if (code === target) hasMatch = true;
+              if (!/^20\\d{2}[12]\$/.test(code) || seen[code]) return;
+              seen[code] = true;
+              items.push({ code: code, name: normalize(option.text || code) });
+            });
+            if (hasMatch) {
+              select.value = target;
+              select.setAttribute('value', target);
+            }
           });
-          if (!hasMatch) return;
 
-          select.value = target;
-          select.setAttribute('value', target);
-          ['input', 'change', 'blur'].forEach(function(eventName) {
-            select.dispatchEvent(new Event(eventName, { bubbles: true }));
+          var hiddenFields = Array.prototype.slice.call(
+            document.querySelectorAll('input[name*=XNXQDM], input[id*=XNXQDM]')
+          );
+          hiddenFields.forEach(function(field) {
+            field.value = target;
           });
-          switched = true;
-        });
+        } catch (_) {}
 
-        var hiddenFields = Array.prototype.slice.call(
-          document.querySelectorAll('input[name*=XNXQDM], input[id*=XNXQDM]')
-        );
-        hiddenFields.forEach(function(field) {
-          field.value = target;
-          switched = true;
-        });
-
-        if (!switched) {
-          $bridgeCall('SEMESTER_SWITCH_ERR:' + requestId + ':' + target);
-          return;
+        if (items.length > 0) {
+          $bridgeCall('SEMESTER_OPTIONS:' + requestId + ':' + JSON.stringify(items));
         }
-
         setTimeout(function() {
           $bridgeCall('SEMESTER_SWITCHED:' + requestId + ':' + target);
         }, 600);

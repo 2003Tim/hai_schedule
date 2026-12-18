@@ -421,13 +421,11 @@ class SemesterCacheSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return FutureBuilder<ScheduleCache>(
-      future: ScheduleRepository().loadCache(semesterCode: semesterCode),
+    return FutureBuilder<String>(
+      future: _loadSummary(),
       builder: (context, snapshot) {
-        final count = snapshot.data?.courses.length;
-        final hasData = count != null && count > 0;
         return Text(
-          hasData ? '已缓存 $count 门课程' : '空学期，尚未导入或同步课表',
+          snapshot.data ?? '正在读取学期课表…',
           style: TextStyle(
             fontSize: 12.5,
             color: theme.colorScheme.onSurface.withValues(alpha: 0.70),
@@ -435,6 +433,15 @@ class SemesterCacheSummary extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<String> _loadSummary() async {
+    final cache = await ScheduleRepository().loadCache(
+      semesterCode: semesterCode,
+    );
+    if (cache.courses.isNotEmpty) return '已缓存 ${cache.courses.length} 门课程';
+    final record = await SyncRepository().loadSemesterSyncRecord(semesterCode);
+    return record?.count == 0 ? '已同步，暂无课程' : '空学期，尚未导入或同步课表';
   }
 }
 
@@ -468,7 +475,7 @@ class SemesterManagementEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Text(
-              '你之前已经解锁过学期管理，所以入口会继续保留。现在首页没有课表，建议先去同步一次课表，重新获取教务系统中的学期与课程数据。',
+              '本地暂无已创建的学期。你可以从已有的教务学期目录新建学期，也可以前往同步页更新目录。',
               style: TextStyle(
                 fontSize: 13.5,
                 height: 1.5,
@@ -509,7 +516,7 @@ class SemesterManagementLockedState extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '完成一次课表同步后可管理学期',
+              '获取学期目录后可管理学期',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
@@ -518,7 +525,7 @@ class SemesterManagementLockedState extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Text(
-              '学期目录的权威来源是教务系统。请先同步一次课表，系统会自动保存可用学期目录，然后你再回来选择需要创建的学期。',
+              '请先登录教务系统获取可用学期目录，无需先导入课程。',
               style: TextStyle(
                 fontSize: 13.5,
                 height: 1.5,

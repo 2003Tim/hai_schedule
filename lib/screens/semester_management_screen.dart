@@ -118,7 +118,7 @@ class SemesterManagementScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.watch<ScheduleProvider>();
     final semesterCatalog = provider.knownSemesterCatalog;
-    final hasUnlockedEntry = provider.hasSyncedAtLeastOneSemester;
+    final hasUnlockedEntry = provider.canManageSemesters;
     final codes = [...provider.availableSemesterCodes]
       ..sort((a, b) => b.compareTo(a));
     final optionByCode = <String, SemesterOption>{

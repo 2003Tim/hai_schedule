@@ -60,8 +60,8 @@ void main() {
 
       expect(script, contains('window.chrome.webview.postMessage'));
       expect(script, contains('req-2'));
-      expect(script, contains("querySelectorAll('select')"));
-      expect(script, contains("select.value = normalized"));
+      expect(script, isNot(contains("querySelectorAll('select')")));
+      expect(script, contains('encodeURIComponent("20252")'));
       expect(
         script,
         contains(
@@ -88,7 +88,8 @@ void main() {
       expect(script, contains('FlutterBridge.postMessage'));
       expect(script, contains('req-3'));
       expect(script, contains('SEMESTER_SWITCHED:'));
-      expect(script, contains('SEMESTER_SWITCH_ERR:'));
+      expect(script, isNot(contains('SEMESTER_SWITCH_ERR:')));
+      expect(script, contains('SEMESTER_OPTIONS:'));
       expect(script, contains("querySelectorAll('select')"));
     });
 

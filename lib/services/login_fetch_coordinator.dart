@@ -20,6 +20,7 @@ class LoginFetchCoordinator {
   final ScheduleLoginFetchService _loginFetchService;
   Timer? _requestTimer;
   int _requestCounter = 0;
+  bool _probingCatalog = false;
 
   String? messageForAutofillStatus(String status) {
     return LoginFetchCoordinatorText.messageForAutofillStatus(status);
@@ -47,6 +48,7 @@ class LoginFetchCoordinator {
 
   Future<void> startAutoFetch({
     required String? selectedSemesterCode,
+    Future<void> Function(String semester)? onCatalogUnavailable,
     required LoginFetchChunkState chunkState,
     required Duration warmupDelay,
     required String bridgeCall,
@@ -69,31 +71,14 @@ class LoginFetchCoordinator {
     if (!isStillFetching()) return;
 
     try {
-      if (selectedSemesterCode != null) {
-        final requestId = _beginRequest(
-          chunkState: chunkState,
-          applyState: applyState,
-        );
-        applyState(
-          LoginFetchUiStateUpdate(
-            statusText: LoginFetchCoordinatorText.switchingSemesterStatus(
-              selectedSemesterCode,
-            ),
-          ),
-        );
-        await executeScript(
-          _loginFetchService.buildSwitchSemesterScript(
-            bridgeCall: bridgeCall,
-            semester: selectedSemesterCode,
-            requestId: requestId,
-          ),
-        );
-        return;
-      }
-
+      _probingCatalog = true;
       final requestId = _beginRequest(
         chunkState: chunkState,
         applyState: applyState,
+        onTimeout:
+            selectedSemesterCode != null && onCatalogUnavailable != null
+                ? () => unawaited(onCatalogUnavailable(selectedSemesterCode))
+                : null,
       );
       await executeScript(
         _loginFetchService.buildDetectSemesterScript(
@@ -103,6 +88,12 @@ class LoginFetchCoordinator {
       );
     } catch (e) {
       _finishRequest(chunkState);
+      if (selectedSemesterCode != null &&
+          onCatalogUnavailable != null &&
+          isStillFetching()) {
+        await onCatalogUnavailable(selectedSemesterCode);
+        return;
+      }
       applyState(
         LoginFetchUiStateUpdate(
           isFetching: false,
@@ -123,6 +114,7 @@ class LoginFetchCoordinator {
     onSemesterResolved(semester);
     applyState(
       LoginFetchUiStateUpdate(
+        isFetching: true,
         statusText: LoginFetchCoordinatorText.fetchSemesterStatus(semester),
       ),
     );
@@ -160,6 +152,7 @@ class LoginFetchCoordinator {
     required ValueChanged<String> onLoginError,
     required ValueChanged<String> onAutofillStatus,
     required ValueChanged<LoginAutofillResult> onAutofillResult,
+    String? fallbackSemester,
     String emptySemesterMessage =
         LoginFetchCoordinatorText.emptySemesterMessage,
   }) {
@@ -170,6 +163,10 @@ class LoginFetchCoordinator {
           (status) => applyState(LoginFetchUiStateUpdate(statusText: status)),
       onSemesterDetected: (semester) {
         _finishRequest(chunkState);
+        if (semester.isEmpty && fallbackSemester != null) {
+          unawaited(onSemesterReady(fallbackSemester));
+          return;
+        }
         if (semester.isEmpty) {
           applyState(
             LoginFetchUiStateUpdate(
@@ -191,7 +188,12 @@ class LoginFetchCoordinator {
         unawaited(onPayloadReady(jsonStr));
       },
       onError: (error) {
+        final explicitTarget = _probingCatalog ? fallbackSemester : null;
         _finishRequest(chunkState);
+        if (explicitTarget != null) {
+          unawaited(onSemesterReady(explicitTarget));
+          return;
+        }
         applyState(
           LoginFetchUiStateUpdate(
             isFetching: false,
@@ -211,6 +213,7 @@ class LoginFetchCoordinator {
     required String? semester,
     List<SemesterOption> semesterOptions = const <SemesterOption>[],
     required bool persistLoginSession,
+    Future<bool> Function(String semester)? confirmEmpty,
     required ValueChanged<LoginFetchUiStateUpdate> applyState,
   }) async {
     try {
@@ -220,6 +223,7 @@ class LoginFetchCoordinator {
         semester: semester,
         semesterOptions: semesterOptions,
         persistLoginSession: persistLoginSession,
+        confirmEmpty: confirmEmpty,
       );
 
       if (!context.mounted) return;
@@ -247,13 +251,9 @@ class LoginFetchCoordinator {
         ),
       );
 
-      unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 800), () {
-          if (context.mounted) {
-            navigator.pop(true);
-          }
-        }),
-      );
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        navigator.pop(true);
+      }
     } on LoginFetchException catch (e) {
       applyState(
         LoginFetchUiStateUpdate(isFetching: false, statusText: e.message),
@@ -271,6 +271,7 @@ class LoginFetchCoordinator {
   String _beginRequest({
     required LoginFetchChunkState chunkState,
     required ValueChanged<LoginFetchUiStateUpdate> applyState,
+    VoidCallback? onTimeout,
   }) {
     final requestId =
         '${DateTime.now().microsecondsSinceEpoch}-${_requestCounter++}';
@@ -279,6 +280,10 @@ class LoginFetchCoordinator {
     _requestTimer = Timer(fetchTimeout, () {
       if (chunkState.activeRequestId != requestId) return;
       _finishRequest(chunkState);
+      if (onTimeout != null) {
+        onTimeout();
+        return;
+      }
       applyState(
         const LoginFetchUiStateUpdate(
           isFetching: false,
@@ -289,9 +294,13 @@ class LoginFetchCoordinator {
     return requestId;
   }
 
+  void cancelRequest(LoginFetchChunkState chunkState) =>
+      _finishRequest(chunkState);
+
   void _finishRequest(LoginFetchChunkState chunkState) {
     _requestTimer?.cancel();
     _requestTimer = null;
+    _probingCatalog = false;
     chunkState.reset();
   }
 }

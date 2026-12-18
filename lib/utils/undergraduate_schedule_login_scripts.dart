@@ -117,6 +117,7 @@ class UndergraduateScheduleLoginScripts {
         }
 
         function postSemesterOptions(items) {
+          if (!items || items.length === 0) return;
           try {
             $bridgeCall('SEMESTER_OPTIONS:' + requestId + ':' + JSON.stringify(items || []));
           } catch (_) {}
@@ -207,7 +208,13 @@ class UndergraduateScheduleLoginScripts {
             post('SCHEDULE_ERR:', 'HTTP ' + xhr.status);
             return;
           }
-          postPayload(xhr.responseText || '');
+          var response = xhr.responseText || '';
+          var parsed = new DOMParser().parseFromString(response, 'text/html');
+          if (!parsed.querySelector('#timetable')) {
+            post('SCHEDULE_ERR:', 'Unexpected timetable page');
+            return;
+          }
+          postPayload(response);
         };
         xhr.onerror = function() {
           post('SCHEDULE_ERR:', '\\u7f51\\u7edc\\u9519\\u8bef');

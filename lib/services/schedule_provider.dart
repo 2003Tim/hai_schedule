@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'package:hai_schedule/models/course.dart';
@@ -46,6 +47,7 @@ class ScheduleProvider extends ChangeNotifier {
   int _displayDays = 7;
   bool _showNonCurrentWeek = true;
   Future<void> _setCoursesTail = Future<void>.value();
+  Future<void> _mergeCatalogTail = Future<void>.value();
 
   List<Course> get courses => _courses;
   List<ScheduleOverride> get overrides => _overrides;
@@ -60,6 +62,11 @@ class ScheduleProvider extends ChangeNotifier {
       _availableSemesterOptions;
   List<SemesterOption> get knownSemesterCatalog => _knownSemesterCatalog;
   bool get hasSyncedAtLeastOneSemester => _hasSyncedAtLeastOneSemester;
+  bool get canManageSemesters =>
+      _hasSyncedAtLeastOneSemester ||
+      _knownSemesterCatalog.isNotEmpty ||
+      _availableSemesterCodes.isNotEmpty;
+
   int get displayDays => _displayDays;
   bool get showNonCurrentWeek => _showNonCurrentWeek;
 
@@ -158,7 +165,18 @@ class ScheduleProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> mergeKnownSemesterOptions(List<SemesterOption> options) async {
+  Future<void> mergeKnownSemesterOptions(List<SemesterOption> options) {
+    final capturedOptions = List<SemesterOption>.of(options);
+    final write = _mergeCatalogTail.then<void>(
+      (_) => _mergeKnownSemesterOptionsNow(capturedOptions),
+    );
+    _mergeCatalogTail = write.catchError((Object _) {});
+    return write;
+  }
+
+  Future<void> _mergeKnownSemesterOptionsNow(
+    List<SemesterOption> options,
+  ) async {
     final currentOptions = await _scheduleRepository.loadKnownSemesterOptions();
     final merged = <String, SemesterOption>{};
 
@@ -187,12 +205,10 @@ class ScheduleProvider extends ChangeNotifier {
         merged.values.toList()..sort(
           (left, right) => right.normalizedCode.compareTo(left.normalizedCode),
         );
-    if (_knownSemesterCatalog.length == nextOptions.length &&
-        _knownSemesterCatalog.every(nextOptions.contains)) {
-      return;
+    if (!listEquals(currentOptions, nextOptions)) {
+      await _scheduleRepository.saveKnownSemesterOptions(nextOptions);
     }
-
-    await _scheduleRepository.saveKnownSemesterOptions(nextOptions);
+    if (listEquals(_knownSemesterCatalog, nextOptions)) return;
     _knownSemesterCatalog = nextOptions;
     _availableSemesterOptions = await _stateLoader.loadAvailableSemesterOptions(
       additional: _currentSemesterCode,

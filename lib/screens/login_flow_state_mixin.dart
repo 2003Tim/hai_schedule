@@ -37,7 +37,12 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   bool _awaitingManualWebLogin = false;
   bool _verificationRedirecting = false;
   bool _credentialEditorOpened = false;
-  bool _semesterManuallySelected = false;
+  bool _userChoseSemesterMode = false;
+  bool _waitingForSemesterChoice = false;
+  String? _recommendedSemesterCode;
+  List<SemesterOption> _detectedSemesterOptions = const [];
+  Future<void>? _catalogPersistence;
+  late final Future<void> _activeSourceReady;
   String _statusText = '';
   String? _currentUrl;
   String? _lastDetectedSemester;
@@ -63,10 +68,11 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   ScheduleSource get scheduleSource;
 
   void initLoginFlow() {
-    unawaited(AppStorage.instance.saveActiveScheduleSource(scheduleSource));
+    _activeSourceReady = AppStorage.instance.saveActiveScheduleSource(
+      scheduleSource,
+    );
     _statusText = initialStatusText;
     _selectedSemesterCode = initialSemesterCode;
-    _semesterManuallySelected = initialSemesterCode != null;
     _suspendLoginAutomation = shouldOpenCredentialEditor;
     _semesterOptions =
         context.read<ScheduleProvider>().availableSemesterOptions;
@@ -75,6 +81,7 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   void disposeLoginFlow() {
+    _loginFlowCoordinator.cancelRequest(_chunkState);
     _stopVerificationWait(clearAwaiting: true);
     _autofillController.dispose();
     _webviewAdapter.dispose();
@@ -653,14 +660,10 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
         _suspendLoginAutomation = !isCaptchaError;
         if (isCaptchaError) {
           _statusText =
-              errorText.isNotEmpty
-                  ? '$errorText，请重新输入验证码'
-                  : '本科登录失败，请重新输入验证码';
+              errorText.isNotEmpty ? '$errorText，请重新输入验证码' : '本科登录失败，请重新输入验证码';
         } else {
           _statusText =
-              errorText.isNotEmpty
-                  ? errorText
-                  : '本科登录失败，已停止自动尝试，请核对账密';
+              errorText.isNotEmpty ? errorText : '本科登录失败，已停止自动尝试，请核对账密';
         }
       });
       if (isCaptchaError) {
@@ -675,9 +678,9 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
         }
       } else {
         ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('本科登录失败，已停止自动尝试，请核对账密')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('本科登录失败，已停止自动尝试，请核对账密')));
       }
       return;
     }
@@ -820,7 +823,11 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   Future<void> _autoFetch() async {
-    if (_isFetching) return;
+    if (_isFetching || _isInteractingWithDialog || _waitingForSemesterChoice) {
+      return;
+    }
+    _detectedSemesterOptions = const [];
+    _catalogPersistence = null;
     _stopVerificationWait(clearAwaiting: true);
     await _loginFlowCoordinator.startAutoFetch(
       selectedSemesterCode: _selectedSemesterCode,
@@ -830,14 +837,49 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       executeScript: _webviewAdapter.executeScript,
       isStillFetching: () => mounted && _isFetching,
       applyState: _applyState,
+      onCatalogUnavailable: _fetchWithSemester,
     );
   }
 
   Future<void> _fetchWithSemester(String semester) async {
-    final targetSemester =
-        _semesterManuallySelected
-            ? _selectedSemesterCode ?? semester
-            : semester;
+    await _catalogPersistence;
+    if (!mounted || !_isFetching) return;
+    _recommendedSemesterCode = semester.isEmpty ? null : semester;
+    var targetSemester = _selectedSemesterCode;
+    if (targetSemester == null &&
+        !_userChoseSemesterMode &&
+        _detectedSemesterOptions.length >= 2) {
+      final selection = await _showSemesterPicker(
+        options: _detectedSemesterOptions,
+        title: '选择要导入的学期',
+        allowAutomatic: false,
+      );
+      if (!mounted) return;
+      if (selection == null) {
+        setState(() {
+          _waitingForSemesterChoice = true;
+          _isFetching = false;
+          _statusText = '已识别教务学期，请选择要导入的学期。';
+        });
+        return;
+      }
+      targetSemester = selection.semesterCode;
+      _recordSemesterChoice(targetSemester);
+    }
+    if (targetSemester == null && _detectedSemesterOptions.isNotEmpty) {
+      final detectedCodes =
+          _detectedSemesterOptions.map((option) => option.code).toList()
+            ..sort();
+      targetSemester = detectedCodes.last;
+    }
+    targetSemester ??= _recommendedSemesterCode;
+    if (targetSemester == null) {
+      setState(() {
+        _isFetching = false;
+        _statusText = LoginFlowText.emptyDetectedSemester;
+      });
+      return;
+    }
     await _loginFlowCoordinator.fetchWithSemester(
       semester: targetSemester,
       chunkState: _chunkState,
@@ -848,48 +890,90 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
     );
   }
 
-  Future<void> _pickTargetSemester() async {
-    final selection = await _runWhileDialogOpen(
+  Future<LoginSemesterSelection?> _showSemesterPicker({
+    required List<SemesterOption> options,
+    String title = '目标学期',
+    bool allowAutomatic = true,
+  }) {
+    return _runWhileDialogOpen(
       () => showLoginSemesterPicker(
         context: context,
         selectedSemesterCode: _selectedSemesterCode,
         optionLabels:
-            _semesterOptions
-                .map(
-                  (option) =>
-                      option.normalizedName.isNotEmpty
-                          ? option.normalizedName
-                          : _loginFlowCoordinator.formatSemesterCode(
-                            option.code,
-                          ),
-                )
-                .toList(),
-        optionCodes: _semesterOptions.map((option) => option.code).toList(),
+            options.map((option) {
+              return option.normalizedName.isNotEmpty
+                  ? option.normalizedName
+                  : _loginFlowCoordinator.formatSemesterCode(option.code);
+            }).toList(),
+        optionCodes: options.map((option) => option.code).toList(),
+        title: title,
+        recommendedSemesterCode: _recommendedSemesterCode,
+        allowAutomatic: allowAutomatic,
       ),
     );
-    if (selection == null || !mounted) return;
+  }
+
+  void _recordSemesterChoice(String? semesterCode) {
     setState(() {
-      _selectedSemesterCode = selection.semesterCode;
-      _semesterManuallySelected = selection.semesterCode != null;
+      _selectedSemesterCode = semesterCode;
+      _userChoseSemesterMode = true;
+      _waitingForSemesterChoice = false;
     });
   }
 
-  void _cacheSemesterOptions(List<SemesterOption> options) {
-    if (!mounted || options.isEmpty) return;
-    setState(() {
-      _semesterOptions = options;
-    });
+  bool get _canReloadSelectedSemester {
+    final url = _currentUrl;
+    return mounted &&
+        _isWebviewReady &&
+        !_awaitingVerificationContinuation &&
+        !_verificationRedirecting &&
+        !_suspendLoginAutomation &&
+        url != null &&
+        !loginFetchService.isLoginUrl(url) &&
+        loginFetchService.shouldAutoFetch(url);
+  }
+
+  Future<void> _pickTargetSemester({String? excludeSemesterCode}) async {
+    if (_isFetching || _isInteractingWithDialog) return;
+    final selection = await _showSemesterPicker(
+      options:
+          _semesterOptions
+              .where((option) => option.code != excludeSemesterCode)
+              .toList(),
+      title: excludeSemesterCode == null ? '目标学期' : '选择其他学期',
+      allowAutomatic: excludeSemesterCode == null,
+    );
+    if (selection == null || !mounted) return;
+    final shouldReload =
+        _waitingForSemesterChoice ||
+        !_userChoseSemesterMode ||
+        _selectedSemesterCode != selection.semesterCode;
+    _recordSemesterChoice(selection.semesterCode);
+    if (shouldReload && _canReloadSelectedSemester) {
+      await _autoFetch();
+    }
   }
 
   Future<void> _handleSemesterOptions(List<SemesterOption> options) async {
-    if (options.isEmpty) return;
-    _cacheSemesterOptions(options);
-    final provider = context.read<ScheduleProvider>();
-    await provider.mergeKnownSemesterOptions(options);
-    if (!mounted) return;
+    if (!mounted || options.isEmpty) return;
+    final byCode = {for (final option in _semesterOptions) option.code: option};
+    for (final option in options) {
+      byCode[option.code] = option;
+    }
     setState(() {
-      _semesterOptions = provider.availableSemesterOptions;
+      _detectedSemesterOptions = options;
+      _semesterOptions = byCode.values.toList();
     });
+    try {
+      final provider = context.read<ScheduleProvider>();
+      await _activeSourceReady;
+      if (!mounted) return;
+      await provider.mergeKnownSemesterOptions(options);
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    }
   }
 
   void _handleMessage(String message) {
@@ -898,8 +982,9 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       chunkState: _chunkState,
       applyState: _applyState,
       onSemesterReady: _fetchWithSemester,
+      fallbackSemester: _selectedSemesterCode,
       onSemesterOptions: (options) {
-        unawaited(_handleSemesterOptions(options));
+        _catalogPersistence = _handleSemesterOptions(options);
       },
       onPayloadReady: _processData,
       onLoginError: (error) {
@@ -912,14 +997,35 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
   }
 
   Future<void> _processData(String jsonStr) async {
+    String? switchFrom;
     await _loginFlowCoordinator.processFetchedData(
       context: context,
       jsonStr: jsonStr,
       semester: _lastDetectedSemester,
-      semesterOptions: _semesterOptions,
+      semesterOptions: _detectedSemesterOptions,
       persistLoginSession: _rememberPassword,
       applyState: _applyState,
+      confirmEmpty: (semester) async {
+        if (!mounted) return false;
+        final action = await _runWhileDialogOpen(
+          () => showEmptySemesterDialog(
+            context: context,
+            semesterLabel: _loginFlowCoordinator.formatSemesterCode(semester),
+            canPickAnother: _semesterOptions.any(
+              (option) => option.code != semester,
+            ),
+          ),
+          resumeAutofillOnClose: false,
+        );
+        if (action == EmptySemesterAction.pickAnother) {
+          switchFrom = semester;
+        }
+        return action == EmptySemesterAction.save;
+      },
     );
+    if (mounted && switchFrom != null) {
+      await _pickTargetSemester(excludeSemesterCode: switchFrom);
+    }
   }
 
   Widget buildLoginFlowPage({
@@ -954,7 +1060,13 @@ mixin LoginFlowStateMixin<T extends StatefulWidget> on State<T> {
       onOpenCredentialEditor: _openCredentialEditor,
       onClearSavedCredential: _clearSavedCredential,
       onPickTargetSemester: _pickTargetSemester,
-      onAutoFetch: _autoFetch,
+      onAutoFetch: () async {
+        if (_waitingForSemesterChoice) {
+          await _pickTargetSemester();
+        } else {
+          await _autoFetch();
+        }
+      },
       onRememberPasswordChanged: (value) async {
         if (value) {
           await _openCredentialEditor(force: _savedCredential == null);

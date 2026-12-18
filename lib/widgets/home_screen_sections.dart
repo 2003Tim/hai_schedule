@@ -127,7 +127,7 @@ class HomeOverflowMenu extends StatelessWidget {
                       : null,
             ),
           ),
-          if (provider.hasSyncedAtLeastOneSemester)
+          if (provider.canManageSemesters)
             PopupMenuItem<HomeMenuAction>(
               value: HomeMenuAction.semesterManagement,
               child: _GlassMenuTile(
