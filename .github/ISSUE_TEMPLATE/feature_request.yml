@@ -1,0 +1,31 @@
+name: Feature request / 功能建议
+description: Suggest an enhancement or new feature for HaiSchedule
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform / 目标平台
+      options:
+        - Android
+        - Windows
+        - Both / 双端
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case / 使用场景与痛点
+      description: What problem does this feature solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 期望方案
+      description: Describe how you envision this feature working.
+    validations:
+      required: true

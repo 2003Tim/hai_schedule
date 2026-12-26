@@ -1,6 +1,23 @@
 # HaiSchedule — 海大课表
 
-海南大学课表应用，基于 Flutter，支持 Android 和 Windows 双平台。
+[![Flutter checks](https://github.com/2003Tim/hai_schedule/actions/workflows/flutter_checks.yml/badge.svg)](https://github.com/2003Tim/hai_schedule/actions/workflows/flutter_checks.yml)
+[![Latest Release](https://img.shields.io/github/v/release/2003Tim/hai_schedule?display_name=tag)](https://github.com/2003Tim/hai_schedule/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/2003Tim/hai_schedule)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Windows-blue)](#平台支持)
+[![Flutter](https://img.shields.io/badge/Flutter-3.41.9-02569B?logo=flutter)](pubspec.yaml)
+
+**简体中文** | [English](README.en.md)
+
+海南大学本科及研究生课表应用，基于 Flutter 构建，支持 **Android** 与 **Windows** 双平台，提供教务系统课表同步、多学期归档、临时调停课管理、课前提醒、自动静音、Android 桌面小组件与 Windows 迷你悬浮窗。
+
+> **Overview (EN):** HaiSchedule is a cross-platform Flutter timetable application for Hainan University (undergraduate & graduate students) on **Android** and **Windows**, featuring WebView portal syncing, multi-semester archiving, temporary schedule overrides, local-only encrypted credential storage, Kotlin-backed Android home screen widgets / auto-silence / background sync, and a Windows floating mini overlay. See [README.en.md](README.en.md) for full English documentation.
+
+## 下载安装
+
+前往 [GitHub Releases](https://github.com/2003Tim/hai_schedule/releases/latest) 获取最新预构建安装包：
+
+- **Android**：绝大多数设备下载 `arm64-v8a` APK；较老 32 位设备下载 `armeabi-v7a`；模拟器可使用 `x86_64`。
+- **Windows**：下载 `windows-x64.zip`，解压后直接运行 `hai_schedule.exe`。
 
 ---
 
@@ -8,7 +25,7 @@
 
 ### 课表核心
 - 多学期归档与切换，支持手动新建学期
-- 教务系统（ehall.hainanu.edu.cn）WebView 登录抓取课表
+- 支持本科及研究生教务系统（ehall.hainanu.edu.cn）WebView 登录抓取课表
 - 周课表视图（左右滑动切周）和日课表视图（左右滑动切天）
 - 工作日 / 7 天列数切换，非本周课程灰显 / 隐藏
 - 临时加课、停课、调课（按学期维护，支持孤立状态检测）
@@ -369,3 +386,16 @@ Windows 用户解压后直接运行 `hai_schedule.exe` 即可。
 - 教务系统页面结构变化时，登录抓取的 JS 注入脚本可能需要同步调整
 - Windows 端不直接发送课前提醒系统通知，也不支持自动静音
 - Windows 端当前提供的是提醒策略保存、未来 7 天桌面预览和前台自动同步，不是系统级后台常驻任务
+
+---
+
+## 参与贡献与安全反馈
+
+- **参与贡献**：欢迎提交 Issue 与 Pull Request，提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并确保本地分析与测试通过。
+- **安全与隐私反馈**：如发现凭据存储或安全相关问题，请参见 [SECURITY.md](SECURITY.md) 通过私密渠道反馈。
+- **发布规范**：版本管理、CI 校验与 Release 资产流程见 [docs/release_workflow.md](docs/release_workflow.md)。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
+

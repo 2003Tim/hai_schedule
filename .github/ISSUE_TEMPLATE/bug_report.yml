@@ -1,0 +1,67 @@
+name: Bug report / 问题反馈
+description: Report a bug or unexpected behavior in HaiSchedule
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** include your student ID, password, or portal cookies in this report.
+        提交前请务必脱敏，**切勿粘贴学号、密码或教务系统 Cookie**。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / 运行平台
+      options:
+        - Android
+        - Windows
+        - Both / 双端
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version / 应用版本
+      placeholder: "e.g. v1.1.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: student_type
+    attributes:
+      label: Portal Type / 教务系统类型
+      options:
+        - Undergraduate (本科生)
+        - Graduate (研究生)
+        - N/A (不涉及教务抓取)
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description / 问题描述
+      description: Clearly describe what went wrong and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Device & OS / 设备与系统版本
+      placeholder: "e.g. Android 15 (arm64-v8a) / Windows 11 24H2"
+    validations:
+      required: false
